@@ -56,7 +56,7 @@ class WindHistory:
 
         self.samples.append((now, speed))
 
-    def observe_iss(self, gust_mph, timestamp):
+    def observe_iss(self, gust_mph, timestamp, corrected_mph=None):
         """Record the latest independently reported ISS gust."""
         now = self._advance(timestamp)
 
@@ -67,7 +67,14 @@ class WindHistory:
         if not isfinite(gust) or gust < 0:
             return
 
-        self.latest_iss = (now, gust)
+        corrected = None
+        if corrected_mph is not None:
+            value = float(corrected_mph)
+            if isfinite(value) and value >= 0:
+                corrected = value
+        # Compare at the report timestamp rather than at a later log tick.
+        rx_max = max((speed for _, speed in self.samples), default=None)
+        self.latest_iss = (now, gust, corrected, rx_max)
 
     def snapshot(self, timestamp):
         """Return diagnostic measurements without asserting validity."""
@@ -95,6 +102,12 @@ class WindHistory:
             ),
             "issWindGust10": (
                 self.latest_iss[1] if self.latest_iss else None
+            ),
+            "issWindGust10Corrected": (
+                self.latest_iss[2] if self.latest_iss else None
+            ),
+            "rxWindGust10AtIss": (
+                self.latest_iss[3] if self.latest_iss else None
             ),
             "issAgeSeconds": iss_age,
             "issFresh": (

@@ -65,6 +65,7 @@ DRIVER_NAME = 'Rtldavis'
 DRIVER_VERSION = '0.23.0'
 
 weewx.units.obs_group_dict['frequency'] = 'group_frequency'
+weewx.units.obs_group_dict['windGust10'] = 'group_speed'
 weewx.units.USUnits['group_frequency'] = 'hertz'
 weewx.units.MetricUnits['group_frequency'] = 'hertz'
 weewx.units.MetricWXUnits['group_frequency'] = 'hertz'
@@ -474,6 +475,8 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
         self.rain_per_tip = 0.254 if bucket_type == 0 else 0.2 # mm
         loginf('using rain_bucket_type %s' % bucket_type)
         self.sensor_map = dict(self.DEFAULT_SENSOR_MAP)
+        if tobool(stn_dict.get('wind_gust10_enabled', False)):
+            self.sensor_map['windGust10'] = 'wind_gust_10_corrected'
         if 'sensor_map' in stn_dict:
             self.sensor_map.update(stn_dict['sensor_map'])
         loginf('sensor map is: %s' % self.sensor_map)
@@ -805,7 +808,7 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
         self._wind_summary_next = now + self._wind_summary_seconds
         try:
             summary = self._wind_history.snapshot(now)
-            log.info("Wind validation rx5=%s mph rx10=%s mph tx10=%s mph tx_age=%s s tx_fresh=%s samples5=%d samples10=%d span=%.1f s", summary["rxWindGust5"], summary["rxWindGust10"], summary["issWindGust10"], summary["issAgeSeconds"], summary["issFresh"], summary["rxSampleCount5"], summary["rxSampleCount10"], summary["rxHistorySpanSeconds"])
+            log.info("Wind validation rx5=%s mph rx10=%s mph tx10=%s mph tx10_corrected=%s mph rx10_at_iss=%s mph tx_age=%s s tx_fresh=%s samples5=%d samples10=%d span=%.1f s", summary["rxWindGust5"], summary["rxWindGust10"], summary["issWindGust10"], summary["issWindGust10Corrected"], summary["rxWindGust10AtIss"], summary["issAgeSeconds"], summary["issFresh"], summary["rxSampleCount5"], summary["rxSampleCount10"], summary["rxHistorySpanSeconds"])
         except Exception:
             log.exception("Wind validation summary failed")
 
@@ -987,7 +990,8 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
                         data['wind_speed'] / MPH_TO_MPS, frame_time)
                 if 'wind_gust' in data:
                     self._wind_history.observe_iss(
-                        data['wind_gust'] / MPH_TO_MPS, frame_time)
+                        data['wind_gust'] / MPH_TO_MPS, frame_time,
+                        corrected_mph=data['wind_gust_10_corrected'] / MPH_TO_MPS)
             except Exception:
                 log.exception('Wind validation history update failed')
         if self._frame_diagnostics is not None:
@@ -1228,6 +1232,10 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
                               (gust_raw, gust_index_raw))
                     if data['channel'] == self.channels['wind_channel']:
                         data['wind_gust'] = gust_raw * MPH_TO_MPS
+                        # Type 9 has no historical gust direction. Use the current
+                        # packet direction as an approximate calibration input.
+                        gust_ec = round(calc_wind_speed_ec(gust_raw, pkt[2]))
+                        data['wind_gust_10_corrected'] = gust_ec * MPH_TO_MPS
             elif message_type == 0xA:
                 # outside humidity
                 # message examples:
