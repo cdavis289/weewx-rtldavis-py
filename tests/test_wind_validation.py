@@ -88,3 +88,98 @@ def test_invalid_correction_keeps_raw_reference(invalid):
     result = history.snapshot(100)
     assert result["issWindGust10"] == 11
     assert result["issWindGust10Corrected"] is None
+
+
+def test_delayed_frame_after_summary_preserves_history():
+    history = WindHistory()
+    history.observe_wind(12, 100)
+    history.observe_iss(11, 100, corrected_mph=12)
+    history.snapshot(160)
+    history.observe_wind(4, 159.9)
+
+    result = history.snapshot(161)
+
+    assert result["rxSampleCount10"] == 2
+    assert result["rxWindGust10"] == 12
+    assert result["issWindGust10"] == 11
+    assert result["issWindGust10Corrected"] == 12
+    assert result["rxWindGust10AtIss"] == 12
+
+
+def test_snapshot_does_not_prune_delayed_iss_window():
+    history = WindHistory()
+    history.observe_wind(20, 100)
+    history.observe_wind(3, 690)
+
+    assert history.snapshot(701)["rxWindGust10"] == 3
+    assert history.snapshot(702)["rxWindGust10"] == 3
+    history.observe_iss(19, 699, corrected_mph=20)
+    result = history.snapshot(703)
+
+    assert result["rxWindGust10"] == 3
+    assert result["rxHistorySpanSeconds"] == 13
+    assert result["issWindGust10"] == 19
+    assert result["issWindGust10Corrected"] == 20
+    assert result["rxWindGust10AtIss"] == 20
+    assert result["issAgeSeconds"] == 4
+
+
+def test_snapshot_window_boundaries_and_expiration():
+    history = WindHistory()
+    history.observe_wind(20, 100)
+    history.observe_wind(10, 400)
+
+    result = history.snapshot(700)
+    assert result["rxWindGust10"] == 20
+    assert result["rxWindGust5"] == 10
+    assert result["rxHistorySpanSeconds"] == 600
+
+    result = history.snapshot(1001)
+    assert result["rxSampleCount10"] == 0
+    assert result["rxWindGust10"] is None
+    assert result["rxHistorySpanSeconds"] == 0
+
+    history.observe_wind(4, 1002)
+    assert len(history.samples) == 1
+
+
+def test_historical_snapshot_does_not_reset_observations():
+    history = WindHistory()
+    history.observe_wind(7, 100)
+    history.observe_wind(12, 120)
+    history.observe_iss(11, 120, corrected_mph=12)
+
+    result = history.snapshot(110)
+    assert result["rxWindGust10"] == 7
+    assert result["issWindGust10"] is None
+    assert result["issAgeSeconds"] is None
+    assert not result["issFresh"]
+
+    result = history.snapshot(130)
+    assert result["rxWindGust10"] == 12
+    assert result["rxSampleCount10"] == 2
+    assert result["issWindGust10Corrected"] == 12
+
+
+def test_observation_rollback_after_snapshot_still_resets_history():
+    history = WindHistory()
+    history.observe_wind(20, 200)
+    history.observe_iss(25, 200, corrected_mph=26)
+    history.snapshot(250)
+    history.observe_wind(3, 199)
+    result = history.snapshot(251)
+
+    assert result["rxSampleCount10"] == 1
+    assert result["rxWindGust10"] == 3
+    assert result["issWindGust10"] is None
+    assert result["issWindGust10Corrected"] is None
+    assert result["rxWindGust10AtIss"] is None
+
+
+@pytest.mark.parametrize("invalid", [float("nan"), float("inf"), -float("inf")])
+def test_invalid_snapshot_timestamp(invalid):
+    history = WindHistory()
+    history.observe_wind(7, 100)
+    with pytest.raises(ValueError, match="Timestamp must be finite"):
+        history.snapshot(invalid)
+    assert history.snapshot(101)["rxWindGust10"] == 7

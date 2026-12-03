@@ -77,19 +77,29 @@ class WindHistory:
         self.latest_iss = (now, gust, corrected, rx_max)
 
     def snapshot(self, timestamp):
-        """Return diagnostic measurements without asserting validity."""
-        now = self._advance(timestamp)
+        """Return diagnostic measurements without advancing observation time."""
+        now = float(timestamp)
+        if not isfinite(now):
+            raise ValueError("Timestamp must be finite")
 
+        # Log ticks may run ahead of queued RF frames. Do not prune or
+        # advance the observation clock here: a delayed ISS report still
+        # needs the receiver samples from its own ten-minute window.
+        samples = [
+            (when, speed) for when, speed in self.samples
+            if now - self.window_seconds <= when <= now
+        ]
         five_minute = [
-            speed for when, speed in self.samples
+            speed for when, speed in samples
             if when >= now - 300
         ]
-        ten_minute = [speed for _, speed in self.samples]
+        ten_minute = [speed for _, speed in samples]
 
-        iss_age = (
-            None if self.latest_iss is None
-            else now - self.latest_iss[0]
-        )
+        # A historical snapshot cannot refer to a future ISS report.
+        latest_iss = self.latest_iss
+        if latest_iss is not None and latest_iss[0] > now:
+            latest_iss = None
+        iss_age = None if latest_iss is None else now - latest_iss[0]
 
         return {
             "timestamp": now,
@@ -98,16 +108,16 @@ class WindHistory:
             "rxSampleCount5": len(five_minute),
             "rxSampleCount10": len(ten_minute),
             "rxHistorySpanSeconds": (
-                now - self.samples[0][0] if self.samples else 0
+                now - samples[0][0] if samples else 0
             ),
             "issWindGust10": (
-                self.latest_iss[1] if self.latest_iss else None
+                latest_iss[1] if latest_iss else None
             ),
             "issWindGust10Corrected": (
-                self.latest_iss[2] if self.latest_iss else None
+                latest_iss[2] if latest_iss else None
             ),
             "rxWindGust10AtIss": (
-                self.latest_iss[3] if self.latest_iss else None
+                latest_iss[3] if latest_iss else None
             ),
             "issAgeSeconds": iss_age,
             "issFresh": (
