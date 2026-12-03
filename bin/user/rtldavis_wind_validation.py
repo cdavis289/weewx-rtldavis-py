@@ -74,7 +74,10 @@ class WindHistory:
                 corrected = value
         # Compare at the report timestamp rather than at a later log tick.
         rx_max = max((speed for _, speed in self.samples), default=None)
-        self.latest_iss = (now, gust, corrected, rx_max)
+        self.latest_iss = (
+            now, gust, corrected, rx_max, len(self.samples),
+            now - self.samples[0][0] if self.samples else 0,
+        )
 
     def snapshot(self, timestamp):
         """Return diagnostic measurements without advancing observation time."""
@@ -119,6 +122,8 @@ class WindHistory:
             "rxWindGust10AtIss": (
                 latest_iss[3] if latest_iss else None
             ),
+            "issRxSampleCount": latest_iss[4] if latest_iss else None,
+            "issRxHistorySpanSeconds": latest_iss[5] if latest_iss else None,
             "issAgeSeconds": iss_age,
             "issFresh": (
                 iss_age is not None
