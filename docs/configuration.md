@@ -142,7 +142,7 @@ need to be configured for the new field.
 
 ## Optional wind validation history (experimental)
 
-Disabled by default. This feature records rolling decoded wind-speed maxima and the latest type-9 gust from the configured wind transmitter. It does not filter observations, change LOOP packets, or modify archive records.
+Disabled by default. This feature records rolling decoded wind-speed maxima and the latest type-9 gust from the configured wind transmitter. Unless the separate archive option below is enabled, it does not filter observations, change LOOP packets, or modify archive records.
 
 Configuration:
 
@@ -157,6 +157,73 @@ Compare fresh reports with adequate receiver history; the report-time receiver
 maximum is retained until the next valid Type 9 report.
 
 The internal field name issWindGust10 refers to the configured wind transmitter, which may be a separate anemometer rather than the ISS. The transmitter reporting window and receiver rolling window may not align. Missing RF frames can also make receiver maxima incomplete. These comparisons are diagnostic only.
+
+## Optional permanent wind validation observations
+
+Enable with:
+
+    [Rtldavis]
+        wind_validation_archive_enabled = true
+
+This is disabled by default. Enabling it also enables wind history,
+periodic wind validation summaries and the corrected `windGust10` mapping.
+It does not change standard windSpeed, windGust, windGustDir or gust capture
+thresholds. The driver supplies last-value extractors in memory before
+StdArchive initializes; do not override these with other extractors or
+remap the reserved diagnostic names in sensor_map.
+
+The following scalar observations are stored in the configured archive
+unit system. Speed fields are converted by WeeWX as usual.
+
+| Observation | Meaning | Unit |
+| --- | --- | --- |
+| windGust10 | Latest corrected transmitter peak | speed |
+| windGust10Raw | Latest raw transmitter peak | speed |
+| windGust5Rx | Rolling receiver five-minute maximum at last wind sample | speed |
+| windGust10Rx | Rolling receiver ten-minute maximum at last wind sample | speed |
+| windGust10RxAtIss | Receiver maximum at latest valid Type 9 report | speed |
+| windGust10Age | Archive end minus report reception timestamp (nonnegative) | second |
+| windGust10Timestamp | Estimated host reception time of latest valid Type 9 report | Unix epoch seconds |
+| windGust5RxSamples | Receiver five-minute sample count at last wind sample | count |
+| windGust10RxSamples | Receiver ten-minute sample count at last wind sample | count |
+| windGust10RxSpan | Receiver history span at last wind sample | second |
+| windGust10RxSamplesAtIss | Receiver ten-minute sample count at latest Type 9 report | count |
+| windGust10RxSpanAtIss | Receiver history span at latest Type 9 report | second |
+
+The report-specific fields are emitted together on each valid Type 9
+report and archived from the latest such report in the interval.
+An interval without a valid report has no report-specific values; previous
+reports are not copied forward. Rolling receiver fields are taken from
+the last wind observation in that archive interval, not necessarily the
+report time or exact archive boundary. Report age is computed from the
+archived report timestamp, not from live history that may have advanced
+past the archive boundary. Reception time is estimated by translating the
+receiver's monotonic frame timestamp using the host clock; it is not an
+ISS measurement timestamp and wall-clock adjustments may affect it.
+Age is clamped at zero for subsecond rounding or clock differences.
+Incomplete history is retained as evidence; counts and spans indicate
+coverage but do not establish complete RF reception or exact transmitter
+window alignment. No gust validation or rejection is performed.
+
+For a new archive include all twelve REAL columns and corresponding scalar
+daily summaries in the schema. For an existing archive:
+
+1. Stop the writer, back up the database and verify integrity.
+2. Use the installed WeeWX version, configuration and station timezone.
+   Inspect the existing columns and add only missing names individually
+   using `weectl database add-column NAME --config=/data/weewx.conf
+   --binding=wx_binding`. A DaySummaryManager creates scalar daily summary
+   tables. If `windGust10` already exists, only the other eleven columns
+   need adding.
+3. Enable the option, restart, verify fresh values, archive units, missing
+   report handling, daily summary tables, and unchanged standard gusts.
+
+The driver never migrates databases automatically. Historical values stay
+NULL; do not backfill them from unrelated archive observations. External
+publishers and reports may need separate configuration. These observations
+are intended for diagnostics, not as a substitute for standard gust
+statistics. Keep timestamp and age fields out of ordinary weather graphs
+unless explicitly desired.
 
 ## Optional gust-anomaly evidence capture
 

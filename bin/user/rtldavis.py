@@ -65,7 +65,24 @@ DRIVER_NAME = 'Rtldavis'
 DRIVER_VERSION = '0.23.0'
 
 weewx.units.obs_group_dict['frequency'] = 'group_frequency'
-weewx.units.obs_group_dict['windGust10'] = 'group_speed'
+# Opt-in diagnostic archive observations. Speed values in LOOP packets
+# use METRICWX, durations use seconds, timestamps use Unix epoch seconds.
+WIND_VALIDATION_ARCHIVE_GROUPS = {
+    'windGust10': 'group_speed',
+    'windGust10Raw': 'group_speed',
+    'windGust5Rx': 'group_speed',
+    'windGust10Rx': 'group_speed',
+    'windGust10RxAtIss': 'group_speed',
+    'windGust10Age': 'group_deltatime',
+    'windGust10Timestamp': 'group_time',
+    'windGust5RxSamples': 'group_count',
+    'windGust10RxSamples': 'group_count',
+    'windGust10RxSpan': 'group_deltatime',
+    'windGust10RxSamplesAtIss': 'group_count',
+    'windGust10RxSpanAtIss': 'group_deltatime',
+}
+for obs_type, group in WIND_VALIDATION_ARCHIVE_GROUPS.items():
+    obs_group_dict[obs_type] = group
 weewx.units.USUnits['group_frequency'] = 'hertz'
 weewx.units.MetricUnits['group_frequency'] = 'hertz'
 weewx.units.MetricWXUnits['group_frequency'] = 'hertz'
@@ -475,10 +492,27 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
         self.rain_per_tip = 0.254 if bucket_type == 0 else 0.2 # mm
         loginf('using rain_bucket_type %s' % bucket_type)
         self.sensor_map = dict(self.DEFAULT_SENSOR_MAP)
-        if tobool(stn_dict.get('wind_gust10_enabled', False)):
+        self._wind_validation_archive_enabled = tobool(
+            stn_dict.get('wind_validation_archive_enabled', False))
+        if (self._wind_validation_archive_enabled
+                or tobool(stn_dict.get('wind_gust10_enabled', False))):
             self.sensor_map['windGust10'] = 'wind_gust_10_corrected'
         if 'sensor_map' in stn_dict:
             self.sensor_map.update(stn_dict['sensor_map'])
+        if self._wind_validation_archive_enabled:
+            # Keep the corrected report and diagnostic bundle associated.
+            # StdArchive initializes its accumulator after driver loading.
+            if self.sensor_map['windGust10'] != 'wind_gust_10_corrected':
+                raise ValueError("wind validation archive requires the default windGust10 mapping")
+            if any(name in self.sensor_map for name in WIND_VALIDATION_ARCHIVE_GROUPS
+                   if name != 'windGust10'):
+                raise ValueError("wind validation archive observations are reserved")
+            accumulator = config_dict.setdefault('Accumulator', {})
+            for name in WIND_VALIDATION_ARCHIVE_GROUPS:
+                options = accumulator.setdefault(name, {})
+                if options.get('extractor', 'last') != 'last':
+                    raise ValueError("%s requires the last accumulator extractor" % name)
+                options['extractor'] = 'last'
         loginf('sensor map is: %s' % self.sensor_map)
         self.stats = self._init_stats()
         self.last_rain_count = None
@@ -488,8 +522,8 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
         self._frame_diagnostics = (FrameDiagnostics() if tobool(
             stn_dict.get('frame_diagnostics_enabled', False)) else None)
         self._wind_history = (
-            WindHistory() if tobool(
-                stn_dict.get('wind_validation_enabled', False))
+            WindHistory() if (self._wind_validation_archive_enabled or tobool(
+                stn_dict.get('wind_validation_enabled', False)))
             else None
         )
         self._wind_summary_seconds = max(1, int(stn_dict.get("wind_validation_summary_seconds", 60))) if self._wind_history is not None else None
@@ -755,6 +789,13 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
                             if tr > 0 and tr < self.tr_count:
                                 # save pct_good for active transmitters (max=4)
                                 event.record[k] = self.stats['pct_good'][tr]
+        if self._wind_validation_archive_enabled:
+            # Derive age from the actual archived report, not live history:
+            # archive generation can occur after a newer LOOP packet arrives.
+            report_time = event.record.get('windGust10Timestamp')
+            if report_time is not None:
+                event.record['windGust10Age'] = max(
+                    0.0, event.record['dateTime'] - report_time)
         # The archive record uses the configured WeeWX unit system. Ratios are
         # unit-independent, but absolute thresholds are expressed in mph.
         if self._gust_diagnostics is not None:
@@ -980,6 +1021,7 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
         counts = list(frame.counts[:4]) + [0] * (4 - len(frame.counts[:4]))
         self._update_stats(*counts)
         data = self.parse_readings(frame.payload)
+        wind_archive = {}
         if self._wind_history is not None:
             try:
                 frame_time = getattr(frame, 'time', None)
@@ -992,6 +1034,9 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
                     self._wind_history.observe_iss(
                         data['wind_gust'] / MPH_TO_MPS, frame_time,
                         corrected_mph=data['wind_gust_10_corrected'] / MPH_TO_MPS)
+                if self._wind_validation_archive_enabled and 'wind_speed' in data:
+                    wind_archive = self._wind_archive_observations(
+                        frame_time, 'wind_gust' in data)
             except Exception:
                 log.exception('Wind validation history update failed')
         if self._frame_diagnostics is not None:
@@ -1021,7 +1066,35 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
         if self.frequency == 'EU' and frame.transmitter == self.transm_to_store:
             # Mapped like the observations, to the legacy fields by default.
             data['freqError%d' % frame.channel] = int(round(frame.frequency_offset))
-        return self._data_to_packet(data)
+        packet = self._data_to_packet(data)
+        packet.update(wind_archive)
+        return packet
+
+    def _wind_archive_observations(self, frame_time, is_report):
+        """Build rolling observations and an atomic latest-report bundle.
+
+        Report timestamps estimate host RF reception time from the monotonic
+        frame clock and the current wall clock, not the transmitter clock.
+        All report fields are emitted together only on valid Type 9 reports.
+        """
+        summary = self._wind_history.snapshot(frame_time)
+        result = {
+            'windGust5Rx': summary['rxWindGust5'] * MPH_TO_MPS,
+            'windGust10Rx': summary['rxWindGust10'] * MPH_TO_MPS,
+            'windGust5RxSamples': summary['rxSampleCount5'],
+            'windGust10RxSamples': summary['rxSampleCount10'],
+            'windGust10RxSpan': summary['rxHistorySpanSeconds'],
+        }
+        if is_report:
+            report_time = time.time() - max(0.0, time.monotonic() - frame_time)
+            result.update({
+                'windGust10Raw': summary['issWindGust10'] * MPH_TO_MPS,
+                'windGust10RxAtIss': summary['rxWindGust10AtIss'] * MPH_TO_MPS,
+                'windGust10Timestamp': report_time,
+                'windGust10RxSamplesAtIss': summary['issRxSampleCount'],
+                'windGust10RxSpanAtIss': summary['issRxHistorySpanSeconds'],
+            })
+        return result
 
     def parse_readings(self, pkt):
         """Decode one eight-byte payload, without its receiver timestamp or CRC check.

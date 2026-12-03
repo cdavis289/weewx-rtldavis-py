@@ -183,3 +183,28 @@ def test_invalid_snapshot_timestamp(invalid):
     with pytest.raises(ValueError, match="Timestamp must be finite"):
         history.snapshot(invalid)
     assert history.snapshot(101)["rxWindGust10"] == 7
+
+
+def test_report_time_coverage_is_retained_until_next_report():
+    history = WindHistory()
+    history.observe_wind(10, 100)
+    history.observe_wind(7, 200)
+    history.observe_iss(9, 200, corrected_mph=10)
+    history.observe_wind(15, 300)
+    result = history.snapshot(350)
+
+    assert result["rxSampleCount10"] == 3
+    assert result["rxHistorySpanSeconds"] == 250
+    assert result["issRxSampleCount"] == 2
+    assert result["issRxHistorySpanSeconds"] == 100
+    assert result["rxWindGust10AtIss"] == 10
+
+    history.observe_iss(14, 300, corrected_mph=15)
+    result = history.snapshot(350)
+    assert result["issRxSampleCount"] == 3
+    assert result["issRxHistorySpanSeconds"] == 200
+    assert result["rxWindGust10AtIss"] == 15
+    history.reset()
+    result = history.snapshot(351)
+    assert result["issRxSampleCount"] is None
+    assert result["issRxHistorySpanSeconds"] is None
