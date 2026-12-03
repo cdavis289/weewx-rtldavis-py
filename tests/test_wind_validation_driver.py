@@ -147,3 +147,22 @@ def test_independent_gust_respects_wind_channel_and_missing_reports(monkeypatch)
     packet = driver._frame_to_packet(make_frame(9, 3, 102, channel=2, gust=11))
     assert "windGust10" in packet
     assert "windGust10" not in driver._frame_to_packet(make_frame(8, 3, 103, channel=2))
+
+
+def test_archive_accumulator_uses_latest_corrected_gust(monkeypatch):
+    from weewx.accum import Accum
+    from weeutil.weeutil import TimeSpan
+
+    driver = make_driver(monkeypatch, archive_gust=True)
+    acc = Accum(TimeSpan(0, 300))
+    for timestamp, gust in [(100, 20), (200, 11)]:
+        frame = make_frame(9, 3, timestamp, gust=gust)
+        payload = bytearray(frame.payload)
+        payload[2] = 4
+        frame.payload = bytes(payload)
+        packet = rtl.weewx.units.to_US(driver._frame_to_packet(frame))
+        packet["dateTime"] = timestamp
+        acc.addRecord(packet)
+    result = acc.getRecord()
+    assert result["windGust10"] == pytest.approx(12)
+    assert result["windGust"] == pytest.approx(20)
