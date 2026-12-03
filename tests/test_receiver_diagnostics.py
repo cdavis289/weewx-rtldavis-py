@@ -42,12 +42,12 @@ def test_timing_guard_rejection_records_diagnostic_event():
         Receiver,
         transmitter_period,
     )
-    from user.rtldavis_phase_c_diagnostics import PhaseCDiagnostics
+    from user.rtldavis_receiver_diagnostics import ReceiverDiagnostics
 
     receiver = Receiver("US", [0])
     receiver.start(0.0)
 
-    receiver.phase_c_diagnostics = PhaseCDiagnostics(
+    receiver.receiver_diagnostics = ReceiverDiagnostics(
         clock=lambda: 0.0)
 
     receiver._syncing = False
@@ -77,7 +77,7 @@ def test_timing_guard_rejection_records_diagnostic_event():
     assert receiver.learned == learned_before
     assert receiver._last_visit == visits_before
 
-    event = receiver.phase_c_diagnostics._history[-1]
+    event = receiver.receiver_diagnostics._history[-1]
 
     assert event["event"] == "candidate_rejected"
     assert event["reason"] == "timing_early_suppressed"

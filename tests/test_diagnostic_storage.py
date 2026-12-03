@@ -11,8 +11,8 @@ from user.rtldavis_diagnostic_storage import (
 def capture(directory, kind, index, size=100):
     directory.mkdir(parents=True, exist_ok=True)
 
-    if kind == "phase_c":
-        name = "phase-c-20261124T120000Z-%032x.json" % index
+    if kind == "receiver":
+        name = "receiver-20261124T120000Z-%032x.json" % index
     else:
         name = "gust-20261124T120000000000Z-%06d.json" % index
 
@@ -27,12 +27,12 @@ def capture(directory, kind, index, size=100):
 
 def test_file_count_retains_newest(tmp_path):
     files = [
-        capture(tmp_path, "phase_c", i)
+        capture(tmp_path, "receiver", i)
         for i in range(5)
     ]
 
     result = prune_captures([
-        (tmp_path, "phase_c", 2),
+        (tmp_path, "receiver", 2),
     ])
 
     assert result["retained_files"] == 2
@@ -61,12 +61,12 @@ def test_combined_budget_across_directories(tmp_path):
     phase = tmp_path / "phase-c"
     gust = tmp_path / "gust"
 
-    oldest = capture(phase, "phase_c", 1)
+    oldest = capture(phase, "receiver", 1)
     middle = capture(gust, "gust", 2)
-    newest = capture(phase, "phase_c", 3)
+    newest = capture(phase, "receiver", 3)
 
     result = prune_captures([
-        (phase, "phase_c", 100),
+        (phase, "receiver", 100),
         (gust, "gust", 100),
     ], max_bytes=200)
 
@@ -82,8 +82,8 @@ def test_unrelated_files_are_preserved(tmp_path):
     unrelated = [
         tmp_path / "notes.json",
         tmp_path / "gust-manual.json",
-        tmp_path / "phase-c-backup.json",
-        tmp_path / ".phase-c-test.tmp",
+        tmp_path / "receiver-backup.json",
+        tmp_path / ".receiver-test.tmp",
         tmp_path / "weather.db",
     ]
 
@@ -92,7 +92,7 @@ def test_unrelated_files_are_preserved(tmp_path):
 
     prune_captures([
         (tmp_path, "gust", 0),
-        (tmp_path, "phase_c", 0),
+        (tmp_path, "receiver", 0),
     ], max_bytes=0)
 
     assert not owned.exists()
@@ -118,10 +118,10 @@ def test_symbolic_links_are_ignored(tmp_path):
 def test_missing_directory_is_safe(tmp_path):
     directory = tmp_path / "missing"
 
-    assert list_captures(directory, "phase_c") == []
+    assert list_captures(directory, "receiver") == []
 
     result = prune_captures([
-        (directory, "phase_c", 100),
+        (directory, "receiver", 100),
     ])
 
     assert result["retained_files"] == 0
@@ -129,10 +129,10 @@ def test_missing_directory_is_safe(tmp_path):
 
 
 def test_oversized_capture_is_removed(tmp_path):
-    path = capture(tmp_path, "phase_c", 1, size=500)
+    path = capture(tmp_path, "receiver", 1, size=500)
 
     result = prune_captures([
-        (tmp_path, "phase_c", 100),
+        (tmp_path, "receiver", 100),
     ], max_bytes=200)
 
     assert not path.exists()
@@ -140,11 +140,11 @@ def test_oversized_capture_is_removed(tmp_path):
 
 
 def test_shared_directory_supports_both_types(tmp_path):
-    phase = capture(tmp_path, "phase_c", 1)
+    phase = capture(tmp_path, "receiver", 1)
     gust = capture(tmp_path, "gust", 2)
 
     result = prune_captures([
-        (tmp_path, "phase_c", 100),
+        (tmp_path, "receiver", 100),
         (tmp_path, "gust", 100),
     ], max_bytes=100)
 
@@ -154,10 +154,10 @@ def test_shared_directory_supports_both_types(tmp_path):
 
 
 def test_cleanup_is_idempotent(tmp_path):
-    capture(tmp_path, "phase_c", 1)
-    capture(tmp_path, "phase_c", 2)
+    capture(tmp_path, "receiver", 1)
+    capture(tmp_path, "receiver", 2)
 
-    groups = [(tmp_path, "phase_c", 1)]
+    groups = [(tmp_path, "receiver", 1)]
 
     first = prune_captures(groups)
     second = prune_captures(groups)
@@ -173,14 +173,14 @@ def test_driver_combined_storage_cleanup(tmp_path):
     phase = tmp_path / "phase-c"
     gust = tmp_path / "gust"
 
-    oldest = capture(phase, "phase_c", 1)
+    oldest = capture(phase, "receiver", 1)
     middle = capture(gust, "gust", 2)
-    newest = capture(phase, "phase_c", 3)
+    newest = capture(phase, "receiver", 3)
 
     driver = object.__new__(RtldavisDriver)
 
     driver._diagnostic_storage_groups = [
-        (phase, "phase_c", 100),
+        (phase, "receiver", 100),
         (gust, "gust", 100),
     ]
 
@@ -227,10 +227,10 @@ def test_periodic_cleanup_is_throttled(monkeypatch):
     assert calls == [100.0, 400]
 
 
-def test_gust_and_phase_c_share_retention_budget(tmp_path):
+def test_gust_and_receiver_share_retention_budget(tmp_path):
     from user.rtldavis_gust_diagnostics import GustDiagnostics
-    from user.rtldavis_phase_c_diagnostics import (
-        PhaseCDiagnostics,
+    from user.rtldavis_receiver_diagnostics import (
+        ReceiverDiagnostics,
         persist_captures,
     )
 
@@ -238,7 +238,7 @@ def test_gust_and_phase_c_share_retention_budget(tmp_path):
     gust = tmp_path / "gust"
 
     groups = [
-        (phase, "phase_c", 100),
+        (phase, "receiver", 100),
         (gust, "gust", 100),
     ]
 
@@ -248,14 +248,14 @@ def test_gust_and_phase_c_share_retention_budget(tmp_path):
         calls.append(prune_captures(
             groups, max_bytes=2048))
 
-    phase_diag = PhaseCDiagnostics(
+    receiver_diag = ReceiverDiagnostics(
         after_seconds=0, clock=lambda: 100)
 
-    phase_diag.observe("test", timestamp=100)
-    phase_diag.trigger("test", timestamp=100)
+    receiver_diag.observe("test", timestamp=100)
+    receiver_diag.trigger("test", timestamp=100)
 
     persist_captures(
-        phase_diag, phase, timestamp=100,
+        receiver_diag, phase, timestamp=100,
         retention_callback=cleanup)
 
     gust_diag = GustDiagnostics(
@@ -268,7 +268,7 @@ def test_gust_and_phase_c_share_retention_budget(tmp_path):
             evidence="x" * 500)
 
     files = (
-        list_captures(phase, "phase_c")
+        list_captures(phase, "receiver")
         + list_captures(gust, "gust")
     )
 

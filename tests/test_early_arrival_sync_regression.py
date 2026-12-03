@@ -1,7 +1,7 @@
-"""Offline regression tests for the 2026-11-18 Phase C early-frame event.
+"""Offline regression tests for the 2026-11-18 Receiver early-frame event.
 
 Place in the repository's tests/ directory and run:
-    python -m pytest -q tests/test_phase_c_sync_regression.py
+    python -m pytest -q tests/test_early_arrival_sync_regression.py
 
 These tests use the real Receiver scheduling logic but inject prepared CRC-valid
 candidates; they do not use a radio, Docker, or the production diagnostic JSON.

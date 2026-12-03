@@ -1,6 +1,6 @@
-"""Tests the real Receiver._accept after applying apply_phase_c_timing_guard.py.
+"""Regression tests for the early arrival guard in Receiver._accept.
 
-Run: PYTHONPATH=bin python -m pytest -q tests/test_phase_c_guard_integration.py
+Run: PYTHONPATH=bin python -m pytest -q tests/test_early_arrival_guard_integration.py
 """
 import pytest
 from user import rtldavis_dsp as dsp
@@ -30,7 +30,7 @@ def snapshot(rx):
             dict(rx._last_accepted_payload))
 
 
-def test_phase_c_guard_rejects_nov18_candidate_without_state_mutation():
+def test_receiver_guard_rejects_nov18_candidate_without_state_mutation():
     rx = primed()
     before = snapshot(rx)
     assert rx._accept(candidate(-6152.383), 1002.1773002,
@@ -39,7 +39,7 @@ def test_phase_c_guard_rejects_nov18_candidate_without_state_mutation():
     assert rx.diagnostic_counts['timing_early_suppressed'] == 1
 
 
-def test_phase_c_guard_keeps_next_legitimate_frame():
+def test_receiver_guard_keeps_next_legitimate_frame():
     rx = primed()
     assert rx._accept(candidate(-6152.383), 1002.1773002,
                       rx.channel, rx.frequency) is None
@@ -48,13 +48,13 @@ def test_phase_c_guard_keeps_next_legitimate_frame():
 
 
 @pytest.mark.parametrize('early_seconds', [0.0, 0.05, 0.25, 0.299])
-def test_phase_c_guard_allows_normal_and_moderate_early_arrivals(early_seconds):
+def test_receiver_guard_allows_normal_and_moderate_early_arrivals(early_seconds):
     rx = primed()
     assert rx._accept(candidate(), 1003.0 - early_seconds,
                       rx.channel, rx.frequency) is not None
 
 
-def test_phase_c_guard_does_not_block_search_reacquisition():
+def test_receiver_guard_does_not_block_search_reacquisition():
     rx = primed()
     for _ in range(receiver.MAX_MISSED + 1):
         rx._timeout(rx._deadline)

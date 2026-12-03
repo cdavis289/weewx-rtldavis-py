@@ -1,12 +1,12 @@
-"""Phase C RF candidate classification and AFC telemetry; no SDR hardware."""
+"""Receiver RF candidate classification and AFC telemetry; no SDR hardware."""
 from types import SimpleNamespace
 from user.rtldavis_receiver import Receiver
-from user.rtldavis_phase_c_diagnostics import PhaseCDiagnostics
+from user.rtldavis_receiver_diagnostics import ReceiverDiagnostics
 
 
 def make_receiver():
     rx = Receiver("US", [7])
-    rx.phase_c_diagnostics = PhaseCDiagnostics(clock=lambda: 0)
+    rx.receiver_diagnostics = ReceiverDiagnostics(clock=lambda: 0)
     rx.start(0.0)
     return rx
 
@@ -17,7 +17,7 @@ def candidate(transmitter=7, frequency_error=25.0, payload=None):
 
 
 def events(rx, name):
-    return [item for item in rx.phase_c_diagnostics._history if item["event"] == name]
+    return [item for item in rx.receiver_diagnostics._history if item["event"] == name]
 
 
 def test_accepted_candidate_records_afc_without_changing_frame():
