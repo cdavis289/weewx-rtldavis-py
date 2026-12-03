@@ -29,3 +29,28 @@ def test_periodic_summary(monkeypatch, caplog):
         assert "rx10_at_iss=8.0 mph" in messages[0]
         d._maybe_log_wind_summary()
         assert len([r for r in caplog.records if "Wind validation rx5=" in r.message]) == 1
+
+
+def test_periodic_summary_preserves_delayed_rf_history(monkeypatch, caplog):
+    clock = [100.0]
+    monkeypatch.setattr(rtl.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(rtldavis_receiver.Radio, "start", lambda self: None)
+    d = rtl.RtldavisDriver(None, {"Rtldavis": {
+        "wind_validation_enabled": "true",
+        "wind_validation_summary_seconds": "60",
+    }})
+    d._wind_history.observe_wind(12, 100)
+    with caplog.at_level(logging.INFO):
+        clock[0] = 160
+        d._maybe_log_wind_summary()
+        d._wind_history.observe_wind(4, 159.9)
+        d._wind_history.observe_iss(11, 159.9, corrected_mph=12)
+        clock[0] = 220
+        d._maybe_log_wind_summary()
+
+    messages = [r.message for r in caplog.records
+                if "Wind validation rx5=" in r.message]
+    assert len(messages) == 2
+    assert "rx10=12.0 mph" in messages[-1]
+    assert "rx10_at_iss=12.0 mph" in messages[-1]
+    assert "samples10=2" in messages[-1]
