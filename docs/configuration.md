@@ -46,7 +46,8 @@ Wind speed has a resolution of 1/16 mph from transmitters that send it, such
 as newer Vantage Vue ISS, and of 1 mph from the others.
 `windGust` is the ISS's stored peak, whose reporting window is defined by the
 transmitter. Its direction is unavailable. WeeWX still aggregates LOOP wind
-samples for archive records.
+samples for archive records. This legacy mapping remains unchanged by the
+optional corrected `windGust10` observation described below.
 
 Extra stations provide `temp_1`, `temp_2`, `humid_1`, `humid_2`, `soil_temp_1` through
 `soil_temp_4`, `soil_moisture_1` through `soil_moisture_4`, `leaf_temp_1`,
@@ -99,6 +100,46 @@ CRC and timing checks cannot reject every plausible, isolated corrupt frame.
 Use WeeWX's `[StdQC]` for local observation ranges.
 
 
+## Optional corrected transmitter gust archive
+
+The Type 9 gust is calibrated with the same Envoy table used for instantaneous
+wind speed (WeatheredScientist/weewx-rtldavis issue #620). Type 9 contains no
+direction for the historical peak, so its current raw direction byte is used
+as an approximation. The correction is rounded to whole mph before conversion
+to METRICWX. This is a calibration, not a plausibility filter; erroneous peaks
+can still be reported.
+
+By default the additional observation is disabled. The existing raw
+`windGust` mapping, raw gust capture triggers, and standard instantaneous
+wind speed are unchanged.
+
+    [Rtldavis]
+        wind_gust10_enabled = false
+
+To store the additional field in an existing database:
+
+1. Back up the database, verify its integrity, and stop the writer.
+2. Using the installed WeeWX version, the same configuration and **the same
+   timezone as the production WeeWX process**, check whether `windGust10`
+   already exists. If absent, run the supported command (example):
+
+       weectl database add-column windGust10 --config=/data/weewx.conf --binding=wx_binding
+
+   A day-summary manager also creates the scalar daily summary table.
+   For a new archive, either include the REAL column in the chosen schema or
+   add it once the archive is created. This driver never modifies schemas
+   automatically.
+3. Set `wind_gust10_enabled = true` and start WeeWX. Verify fresh archive rows
+   and unit conversion, and verify the standard gust observation is unchanged.
+   Do not backfill historical values from averaged wind direction.
+
+WeeWX 5.6 uses the last-value accumulator extractor for `windGust10`: it is
+the latest corrected transmitter rolling peak in the interval, not a new
+maximum of overlapping rolling windows. Do not substitute it for standard
+gust statistics without a separate selection policy. Custom sensor maps
+can override the default mapping. Existing external consumers may ignore or
+need to be configured for the new field.
+
 ## Optional wind validation history (experimental)
 
 Disabled by default. This feature records rolling decoded wind-speed maxima and the latest type-9 gust from the configured wind transmitter. It does not filter observations, change LOOP packets, or modify archive records.
@@ -109,7 +150,11 @@ Configuration:
         wind_validation_enabled = false
         wind_validation_summary_seconds = 60
 
-When enabled, the driver logs a summary every 60 seconds by default, including receiver five- and ten-minute maxima, transmitter-reported gust, report age, freshness, and sample counts.
+When enabled, the driver logs a summary every 60 seconds by default, including receiver five- and ten-minute maxima, raw transmitter-reported gust
+(`tx10`), Envoy-corrected transmitter gust (`tx10_corrected`), receiver maximum
+at the latest transmitter report (`rx10_at_iss`), report age, freshness, and sample counts.
+Compare fresh reports with adequate receiver history; the report-time receiver
+maximum is retained until the next valid Type 9 report.
 
 The internal field name issWindGust10 refers to the configured wind transmitter, which may be a separate anemometer rather than the ISS. The transmitter reporting window and receiver rolling window may not align. Missing RF frames can also make receiver maxima incomplete. These comparisons are diagnostic only.
 
