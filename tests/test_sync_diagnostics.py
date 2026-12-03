@@ -4,18 +4,18 @@ No RTL-SDR hardware is required.
 """
 from types import SimpleNamespace
 
-from user.rtldavis_phase_c_diagnostics import PhaseCDiagnostics
+from user.rtldavis_receiver_diagnostics import ReceiverDiagnostics
 
 from user.rtldavis_receiver import Receiver, Radio, MAX_MISSED
 
 
 def test_missed_frames_trigger_loss_and_reacquisition():
     receiver = Receiver("US", [7])
-    recorder = PhaseCDiagnostics(
+    recorder = ReceiverDiagnostics(
         before_seconds=600,
         max_events=20000,
         clock=lambda: 0.0)
-    receiver.phase_c_diagnostics = recorder
+    receiver.receiver_diagnostics = recorder
     receiver.start(0.0)
 
     # Simulate an already synchronized receiver; keep the same timeout path
@@ -55,11 +55,11 @@ def test_missed_frames_trigger_loss_and_reacquisition():
 
 def test_lock_loss_event_does_not_change_frequency_reset_policy():
     receiver = Receiver("EU", [0])
-    recorder = PhaseCDiagnostics(
+    recorder = ReceiverDiagnostics(
         before_seconds=600,
         max_events=20000,
         clock=lambda: 0.0)
-    receiver.phase_c_diagnostics = recorder
+    receiver.receiver_diagnostics = recorder
     receiver.start(0.0)
     receiver.locked = True
     receiver.learned[(0, 0)] = 8000
@@ -75,4 +75,4 @@ def test_lock_loss_event_does_not_change_frequency_reset_policy():
 def test_standalone_diagnostics_disabled_by_default():
     rx = Receiver("EU", [0])
     radio = Radio(rx)
-    assert rx.phase_c_diagnostics is None
+    assert rx.receiver_diagnostics is None

@@ -1,13 +1,13 @@
 """Regression tests for bounded persistence and shutdown."""
 import json
 
-from user.rtldavis_phase_c_diagnostics import (
-    PhaseCDiagnostics, persist_captures)
+from user.rtldavis_receiver_diagnostics import (
+    ReceiverDiagnostics, persist_captures)
 from user.rtldavis_gust_diagnostics import GustDiagnostics
 
 
-def test_phase_c_shutdown_preserves_incomplete_capture(tmp_path):
-    diag = PhaseCDiagnostics(after_seconds=60)
+def test_receiver_shutdown_preserves_incomplete_capture(tmp_path):
+    diag = ReceiverDiagnostics(after_seconds=60)
     diag.observe("before", timestamp=10)
     diag.trigger("test", timestamp=11)
     diag.observe("after", timestamp=12)
@@ -21,16 +21,16 @@ def test_phase_c_shutdown_preserves_incomplete_capture(tmp_path):
     assert len(capture["events"]) == 2
 
 
-def test_phase_c_shutdown_marks_elapsed_capture_complete():
-    diag = PhaseCDiagnostics(after_seconds=5)
+def test_receiver_shutdown_marks_elapsed_capture_complete():
+    diag = ReceiverDiagnostics(after_seconds=5)
     diag.trigger("test", timestamp=10)
     diag.finalize(timestamp=16)
     capture = diag.peek_pending(timestamp=16)
     assert capture["incomplete"] is False
 
 
-def test_phase_c_persistence_limit(tmp_path):
-    diag = PhaseCDiagnostics(after_seconds=1)
+def test_receiver_persistence_limit(tmp_path):
+    diag = ReceiverDiagnostics(after_seconds=1)
     for timestamp in (10, 20, 30):
         diag.trigger("test", timestamp=timestamp)
         diag.observe("complete", timestamp=timestamp + 2)

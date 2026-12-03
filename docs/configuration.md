@@ -226,21 +226,21 @@ elapsed acquisition and recovery durations when available.
 These diagnostics do not require an A/B experiment recorder. Periodic
 summaries are disabled by default.
 
-## Optional Phase C receiver evidence capture
+## Optional receiver diagnostic capture
 
 Disabled by default. Receiver event metadata is held in bounded memory
 and saved atomically after synchronization anomalies. No raw IQ is saved.
 
 ```ini
 [Rtldavis]
-    phase_c_diagnostics_enabled = false
-    phase_c_diagnostics_path = /data/phase-c-diagnostics
-    phase_c_before_seconds = 180
-    phase_c_after_seconds = 60
-    phase_c_max_events = 20000
-    phase_c_sample_summary_seconds = 1
-    phase_c_max_pending = 8
-    phase_c_max_files = 100
+    receiver_diagnostics_enabled = false
+    receiver_diagnostics_path = /data/phase-c-diagnostics
+    receiver_before_seconds = 180
+    receiver_after_seconds = 60
+    receiver_max_events = 20000
+    receiver_sample_summary_seconds = 1
+    receiver_max_pending = 8
+    receiver_max_files = 100
 ```
 
 Evidence includes candidate acceptance and rejection, early timing guard
@@ -292,8 +292,8 @@ The `usb_reconnections` counter records successful device reopenings
 after the initial connection. It is separate from
 `usb_stream_restarts`, which records stream restarts within a session.
 
-When Phase C diagnostics are enabled, routine sample-processing events
-are aggregated according to `phase_c_sample_summary_seconds`:
+When receiver diagnostics are enabled, routine sample-processing events
+are aggregated according to `receiver_sample_summary_seconds`:
 
 - `1` (default): one-second sample-processing summaries.
 - `0`: individual sample-processing records.
@@ -320,3 +320,18 @@ dropped captures when the corresponding collectors are enabled.
 
 The shared capture storage budget and retention policies remain
 unchanged. Persistence remains synchronous on the consumer thread.
+
+
+### Legacy receiver diagnostic configuration
+
+The production `receiver_*` diagnostic settings replace the
+previous `phase_c_*` settings. Existing configurations remain
+supported. When both names are configured, the production
+`receiver_*` setting takes precedence.
+
+The default capture directory remains `/data/phase-c-diagnostics`
+for compatibility with existing deployments and volume mounts.
+
+New captures use the `receiver-` filename prefix. Historical
+`phase-c-` captures remain recognized by diagnostic retention
+and count toward the same storage limits.

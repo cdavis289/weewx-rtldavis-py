@@ -10,6 +10,12 @@
 - Enforce shared storage retention at startup, after writes and periodically.
 - Increase Phase C defaults to 180 seconds and 20,000 events.
 - Verify fractional wind compatibility and retain historical A/B documentation.
+- Replace Phase C diagnostic terminology with production receiver diagnostics.
+- Retain backward compatibility with legacy diagnostic configuration options.
+- Give production diagnostic configuration options precedence over legacy options.
+- Recognize both legacy and production capture filenames during storage retention.
+- Preserve the existing capture directory and shared diagnostic storage budget.
+- Add 37 regression tests covering diagnostic naming and backward compatibility.
 
 ## 0.23.0 (2026-11-17)
 

@@ -16,7 +16,7 @@ EXPECTED_MODULES = {
     "rtldavis_dsp.py",
     "rtldavis_gust_diagnostics.py",
     "rtldavis_frame_diagnostics.py",
-    "rtldavis_phase_c_diagnostics.py",
+    "rtldavis_receiver_diagnostics.py",
     "rtldavis_diagnostic_storage.py",
     "rtldavis_wind_validation.py",
 }

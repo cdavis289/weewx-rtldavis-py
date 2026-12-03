@@ -1,7 +1,7 @@
-"""Phase C timing-guard boundary regressions (offline; no Docker changes).
+"""Receiver timing-guard boundary regressions (offline; no Docker changes).
 
-Copy to tests/test_phase_c_timeout_boundaries.py, then run:
-    PYTHONPATH=bin .venv/bin/python -m pytest -q tests/test_phase_c_timeout_boundaries.py
+Copy to tests/test_early_arrival_timeout_boundaries.py, then run:
+    PYTHONPATH=bin .venv/bin/python -m pytest -q tests/test_early_arrival_timeout_boundaries.py
 
 These tests deliberately assert desired behavior; a failure is evidence to inspect,
 not permission to deploy. Uses the real Receiver._timeout and Receiver._accept.

@@ -1,12 +1,12 @@
-"""Phase C USB sample-block processing measurements; no SDR required."""
+"""Receiver USB sample-block processing measurements; no SDR required."""
 import pytest
-from user.rtldavis_phase_c_diagnostics import (
-    PhaseCDiagnostics, observe_sample_processing)
+from user.rtldavis_receiver_diagnostics import (
+    ReceiverDiagnostics, observe_sample_processing)
 
 
 def test_processing_timing_and_original_result():
     times = iter([10.025, 10.035])
-    diag = PhaseCDiagnostics(clock=lambda: 10.0)
+    diag = ReceiverDiagnostics(clock=lambda: 10.0)
     calls = []
     def feed(data, arrival):
         calls.append((data, arrival))
@@ -29,7 +29,7 @@ def test_processing_timing_and_original_result():
 
 def test_processing_preserves_exception():
     times = iter([2.0, 2.005])
-    diag = PhaseCDiagnostics(clock=lambda: 2.0)
+    diag = ReceiverDiagnostics(clock=lambda: 2.0)
     def fail(data, arrival):
         raise RuntimeError("demod failure")
     with pytest.raises(RuntimeError, match="demod failure"):
@@ -40,7 +40,7 @@ def test_processing_preserves_exception():
 
 def test_processing_event_is_bounded():
     current = [0.0]
-    diag = PhaseCDiagnostics(max_events=3, before_seconds=60,
+    diag = ReceiverDiagnostics(max_events=3, before_seconds=60,
                              clock=lambda: current[0])
     for i in range(10):
         current[0] = float(i)
@@ -55,12 +55,12 @@ def test_processing_diagnostics_do_not_require_usb_hardware():
     from user.rtldavis_receiver import Receiver, Radio
     receiver = Receiver("US", [7])
     radio = Radio(receiver)
-    assert receiver.phase_c_diagnostics is None
+    assert receiver.receiver_diagnostics is None
 
 
 
 def test_sample_summary_retains_history_and_maxima():
-    diag = PhaseCDiagnostics(before_seconds=180, max_events=20000,
+    diag = ReceiverDiagnostics(before_seconds=180, max_events=20000,
                              sample_summary_seconds=1)
     for i in range(30000):
         diag.observe("sample_processing", timestamp=i / 200,
@@ -77,7 +77,7 @@ def test_sample_summary_retains_history_and_maxima():
 
 
 def test_sample_summary_preserves_errors_and_capture_boundary():
-    diag = PhaseCDiagnostics(after_seconds=1, sample_summary_seconds=1)
+    diag = ReceiverDiagnostics(after_seconds=1, sample_summary_seconds=1)
     fields = dict(sample_bytes=16, queue_wait_ms=1, demod_duration_ms=2,
                   completion_age_ms=3, queue_depth=1)
     diag.observe("sample_processing", timestamp=0, **fields)
