@@ -877,13 +877,18 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
                 hybrid = select_hybrid_gust(summary)
                 log.info(
                     "Wind hybrid shadow selected=%s mph source=%s "
-                    "reason=%s qualified=%s raw_hybrid=%s mph "
-                    "corrected_hybrid=%s mph current_rx_valid=%s",
+                    "reason=%s qualified=%s strict_qualified=%s "
+                    "raw_hybrid=%s mph corrected_hybrid=%s mph "
+                    "current_rx_valid=%s aligned_max_gap=%s s "
+                    "current_max_gap=%s s",
                     hybrid["selected_mph"], hybrid["source"],
                     hybrid["reason"], hybrid["comparison_qualified"],
+                    hybrid["selection_qualified"],
                     hybrid["raw_hybrid_mph"],
                     hybrid["corrected_hybrid_mph"],
-                    hybrid["current_receiver_valid"])
+                    hybrid["current_receiver_valid"],
+                    summary["issRxMaxGapSeconds"],
+                    summary["rxMaxGapSeconds"])
         except Exception:
             log.exception("Wind validation summary failed")
 

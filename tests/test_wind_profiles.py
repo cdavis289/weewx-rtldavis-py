@@ -302,7 +302,11 @@ def test_receiver_sample_count_boundary():
 
     assert snapshot["issRxSampleCount"] == 180
     assert result["comparison_qualified"]
-    assert result["selected_mph"] == 30
+    assert snapshot["issRxMaxGapSeconds"] == 66
+    assert not result["selection_qualified"]
+    assert result["raw_hybrid_mph"] == 30
+    assert result["selected_mph"] == 28
+    assert result["reason"] == "receiver_gap_unqualified"
 
 
 def test_zero_wind_remains_valid():
@@ -316,3 +320,111 @@ def test_zero_wind_remains_valid():
     assert result["comparison_qualified"]
     assert result["selected_mph"] == 0
     assert result["source"] == "equal"
+
+
+@pytest.mark.parametrize(
+    "gap, expected_qualified",
+    [(9, True), (12, True), (15, False), (30, False)],
+)
+def test_maximum_receiver_gap_boundary(
+        gap, expected_qualified):
+    history = WindHistory()
+
+    for timestamp in range(0, 601, 3):
+        if 300 < timestamp < 300 + gap:
+            continue
+
+        history.observe_wind(35, timestamp)
+
+    snapshot, result = report(history, 600, 30, 32)
+
+    assert snapshot["issRxMaxGapSeconds"] == gap
+    assert result["comparison_qualified"]
+    assert result["selection_qualified"] == expected_qualified
+
+    assert result["raw_hybrid_mph"] == 35
+
+    expected = 35 if expected_qualified else 30
+    assert result["selected_mph"] == expected
+
+
+def test_report_aligned_gap_is_retained():
+    history = WindHistory()
+
+    for timestamp in range(0, 601, 3):
+        if 30 < timestamp < 60:
+            continue
+        history.observe_wind(35, timestamp)
+
+    snapshot, result = report(history, 600, 30, 32)
+
+    assert snapshot["issRxMaxGapSeconds"] == 30
+    assert not result["selection_qualified"]
+
+    feed_profile(history, 603, 663, lambda t: 10)
+
+    snapshot = history.snapshot(663)
+    result = select_hybrid_gust(snapshot)
+
+    # Current coverage recovered, but the earlier ISS
+    # report must retain its original coverage assessment.
+    assert snapshot["rxMaxGapSeconds"] == 3
+    assert snapshot["issRxMaxGapSeconds"] == 30
+    assert result["current_receiver_valid"]
+    assert not result["selection_qualified"]
+    assert result["selected_mph"] == 30
+
+
+def test_gap_qualification_recovers_with_new_report():
+    history = WindHistory()
+
+    for timestamp in range(0, 601, 3):
+        if 30 < timestamp < 60:
+            continue
+        history.observe_wind(35, timestamp)
+
+    _, result = report(history, 600, 30, 32)
+    assert not result["selection_qualified"]
+
+    feed_profile(history, 603, 663, lambda t: 35)
+
+    snapshot, result = report(history, 663, 30, 32)
+
+    assert snapshot["issRxMaxGapSeconds"] == 3
+    assert result["selection_qualified"]
+    assert result["selected_mph"] == 35
+
+
+def test_receiver_only_fallback_rejects_large_gap():
+    history = WindHistory()
+
+    for timestamp in range(0, 601, 3):
+        if 300 < timestamp < 330:
+            continue
+
+        history.observe_wind(35, timestamp)
+
+    result = select_hybrid_gust(
+        history.snapshot(600))
+
+    assert not result["current_receiver_valid"]
+    assert result["selected_mph"] is None
+
+
+def test_window_gap_includes_trailing_boundary():
+    history = WindHistory()
+
+    feed_profile(history, 0, 600, lambda t: 35)
+
+    assert history.snapshot(610)["rxMaxGapSeconds"] == 10
+
+    assert history.snapshot(615)["rxMaxGapSeconds"] == 15
+
+
+def test_empty_window_reports_full_gap():
+    history = WindHistory()
+
+    snapshot = history.snapshot(600)
+
+    assert snapshot["rxMaxGapSeconds"] == 600
+    assert snapshot["issRxMaxGapSeconds"] is None

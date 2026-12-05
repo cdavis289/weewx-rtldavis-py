@@ -21,6 +21,8 @@ def qualified_snapshot(**overrides):
         "rxSampleCount10": 201,
         "rxHistorySpanSeconds": 600,
         "rxLatestSampleAgeSeconds": 0,
+        "rxMaxGapSeconds": 3,
+        "issRxMaxGapSeconds": 3,
     }
 
     snapshot.update(overrides)

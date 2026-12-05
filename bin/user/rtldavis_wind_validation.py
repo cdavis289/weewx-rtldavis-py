@@ -16,6 +16,19 @@ from time import monotonic, time
 from uuid import uuid4
 
 
+def maximum_window_gap(samples, now, window_seconds):
+    """Return the largest uncovered interval in a receiver window."""
+    timestamps = [now - window_seconds]
+    timestamps.extend(when for when, _ in samples)
+    timestamps.append(now)
+
+    return max(
+        later - earlier
+        for earlier, later in zip(
+            timestamps, timestamps[1:])
+    )
+
+
 class WindHistory:
     """Maintain bounded receiver wind history and ISS gust reports."""
 
@@ -85,6 +98,8 @@ class WindHistory:
         self.latest_iss = (
             now, gust, corrected, rx_max, len(self.samples),
             now - self.samples[0][0] if self.samples else 0,
+            maximum_window_gap(
+                self.samples, now, self.window_seconds),
         )
 
     def snapshot(self, timestamp):
@@ -118,6 +133,8 @@ class WindHistory:
             "rxWindGust10": max(ten_minute) if ten_minute else None,
             "rxSampleCount5": len(five_minute),
             "rxSampleCount10": len(ten_minute),
+            "rxMaxGapSeconds": maximum_window_gap(
+                samples, now, self.window_seconds),
             "rxLatestSampleAgeSeconds": (
                 now - samples[-1][0] if samples else None
             ),
@@ -135,6 +152,9 @@ class WindHistory:
             ),
             "issRxSampleCount": latest_iss[4] if latest_iss else None,
             "issRxHistorySpanSeconds": latest_iss[5] if latest_iss else None,
+            "issRxMaxGapSeconds": (
+                latest_iss[6] if latest_iss else None
+            ),
             "issAgeSeconds": iss_age,
             "issFresh": (
                 iss_age is not None
@@ -362,6 +382,7 @@ MIN_RECEIVER_SAMPLES = 180
 MIN_RECEIVER_SPAN = 590
 MAX_RECEIVER_SPAN = 600
 MAX_RECEIVER_SAMPLE_AGE = 10
+MAX_RECEIVER_GAP = 12
 
 
 def valid_wind_speed(value):
@@ -404,10 +425,18 @@ def select_hybrid_gust(snapshot):
         and valid_wind_speed(raw)
     )
 
-    aligned_valid = qualified_receiver_window(
+    aligned_comparable = qualified_receiver_window(
         aligned,
         snapshot.get("issRxSampleCount"),
         snapshot.get("issRxHistorySpanSeconds"),
+    )
+
+    aligned_gap = snapshot.get("issRxMaxGapSeconds")
+
+    aligned_valid = (
+        aligned_comparable
+        and valid_wind_speed(aligned_gap)
+        and aligned_gap <= MAX_RECEIVER_GAP
     )
 
     latest_age = snapshot.get("rxLatestSampleAgeSeconds")
@@ -420,6 +449,8 @@ def select_hybrid_gust(snapshot):
         )
         and valid_wind_speed(latest_age)
         and latest_age <= MAX_RECEIVER_SAMPLE_AGE
+        and valid_wind_speed(snapshot.get("rxMaxGapSeconds"))
+        and snapshot["rxMaxGapSeconds"] <= MAX_RECEIVER_GAP
     )
 
     result = {
@@ -429,9 +460,19 @@ def select_hybrid_gust(snapshot):
         "iss_valid": iss_valid,
         "aligned_receiver_valid": aligned_valid,
         "current_receiver_valid": current_valid,
-        "comparison_qualified": False,
-        "raw_hybrid_mph": None,
-        "corrected_hybrid_mph": None,
+        "comparison_qualified": iss_valid and aligned_comparable,
+        "selection_qualified": iss_valid and aligned_valid,
+        "raw_hybrid_mph": (
+            max(raw, aligned)
+            if iss_valid and aligned_comparable else None
+        ),
+        "corrected_hybrid_mph": (
+            max(corrected, aligned)
+            if (
+                iss_valid and aligned_comparable
+                and valid_wind_speed(corrected)
+            ) else None
+        ),
     }
 
     if iss_valid and aligned_valid:
@@ -460,7 +501,11 @@ def select_hybrid_gust(snapshot):
         result.update({
             "selected_mph": raw,
             "source": "iss",
-            "reason": "receiver_unqualified",
+            "reason": (
+                "receiver_gap_unqualified"
+                if aligned_comparable
+                else "receiver_unqualified"
+            ),
         })
 
     elif current_valid:

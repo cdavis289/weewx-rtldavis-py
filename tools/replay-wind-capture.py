@@ -16,6 +16,8 @@ from user.rtldavis_wind_validation import (
     MIN_RECEIVER_SAMPLES,
     MIN_RECEIVER_SPAN,
     MAX_RECEIVER_SPAN,
+    MAX_RECEIVER_GAP,
+    MAX_RECEIVER_SAMPLE_AGE,
     select_hybrid_gust,
 )
 
@@ -208,7 +210,14 @@ def replay(observations):
         qualified = hybrid["comparison_qualified"]
         raw_hybrid = hybrid["raw_hybrid_mph"]
         corrected_hybrid = hybrid["corrected_hybrid_mph"]
-        source = hybrid["source"] if qualified else None
+        source = None
+        if qualified:
+            if raw > reference:
+                source = "iss"
+            elif reference > raw:
+                source = "receiver"
+            else:
+                source = "equal"
 
         reports.append({
             "sequence": observation["sequence"],
@@ -219,6 +228,8 @@ def replay(observations):
             "receiver_at_iss_mph": reference,
             "receiver_samples": samples,
             "receiver_span_seconds": span,
+            "receiver_max_gap_seconds": snapshot["issRxMaxGapSeconds"],
+            "selection_qualified": hybrid["selection_qualified"],
             "qualified": qualified,
             "raw_hybrid_mph": raw_hybrid,
             "corrected_hybrid_mph": corrected_hybrid,
@@ -287,10 +298,19 @@ def summarize(observations, reports, footer):
         "iss_report_count": len(reports),
         "qualified_report_count": len(qualified),
         "excluded_report_count": len(reports) - len(qualified),
+        "strictly_qualified_report_count": sum(
+            row["selection_qualified"] for row in reports
+        ),
+        "gap_excluded_report_count": sum(
+            row["qualified"] and not row["selection_qualified"]
+            for row in reports
+        ),
         "receiver_qualification": {
             "minimum_samples": MIN_RECEIVER_SAMPLES,
             "minimum_span_seconds": MIN_RECEIVER_SPAN,
             "maximum_span_seconds": MAX_RECEIVER_SPAN,
+            "strict_maximum_gap_seconds": MAX_RECEIVER_GAP,
+            "fallback_maximum_sample_age_seconds": MAX_RECEIVER_SAMPLE_AGE,
         },
         "raw_hybrid_sources": sources,
         "comparisons": {
