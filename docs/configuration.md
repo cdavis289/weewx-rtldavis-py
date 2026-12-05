@@ -447,3 +447,123 @@ for compatibility with existing deployments and volume mounts.
 New captures use the `receiver-` filename prefix. Historical
 `phase-c-` captures remain recognized by diagnostic retention
 and count toward the same storage limits.
+
+
+## Experimental wind observation capture and hybrid gust validation
+
+The Candidate 4 experimental implementation provides optional wind
+observation capture, offline replay and diagnostic hybrid gust selection.
+These features are disabled by default and do not modify standard
+weather observations.
+
+### Wind observation capture
+
+```ini
+[Rtldavis]
+    wind_capture_enabled = false
+    wind_capture_path = /data/wind-captures
+    wind_capture_duration_seconds = 3600
+    wind_capture_max_bytes = 26214400
+    wind_capture_queue_size = 1024
+```
+
+| Option | Description |
+| --- | --- |
+| `wind_capture_enabled` | Enable one capture session per driver startup. |
+| `wind_capture_path` | Directory for versioned JSON Lines capture files. |
+| `wind_capture_duration_seconds` | Capture duration, from 1 to 86400 seconds. |
+| `wind_capture_max_bytes` | Storage budget for wind capture files, minimum 4096 bytes. |
+| `wind_capture_queue_size` | Bounded observation queue, from 1 to 65536 records. |
+
+The capture records accepted wind-bearing frames after decoding,
+including the original RF payload, transmitter identifier, monotonic
+observation timestamp, estimated UTC timestamp, decoded wind speed,
+raw speed, fractional speed, wind direction, raw and corrected ISS
+gusts, and frequency offset.
+
+All captured wind speeds are expressed in mph.
+
+A background writer handles filesystem operations. If its queue
+becomes full, observations are dropped rather than waiting for queue
+capacity. Capture accounting identifies dropped observations and
+write failures.
+
+Existing capture files are preserved. Capture stops when the storage
+budget is exhausted. Use a dedicated directory for each receiver;
+the storage budget assumes one writer per directory.
+
+A graceful driver shutdown drains the observation queue subject to
+the bounded shutdown timeout. Unexpected process termination may
+leave a capture without its final summary.
+
+Capture can operate independently of wind validation, archive
+diagnostics and hybrid shadow mode.
+
+### Hybrid gust shadow mode
+
+```ini
+[Rtldavis]
+    wind_hybrid_shadow_enabled = false
+    wind_validation_summary_seconds = 60
+```
+
+Shadow mode enables passive receiver wind history and periodically
+logs an experimental ten-minute hybrid gust.
+
+The selected gust is not written into standard `windGust` or
+`windGust10` observations. Existing archive diagnostics retain
+their established meanings.
+
+When both a fresh ISS report and its aligned receiver window
+qualify, the selected gust is the maximum of the raw ISS gust
+and the aligned receiver maximum.
+
+When the ISS report is fresh but the aligned receiver window
+does not qualify, the raw ISS gust is retained.
+
+When the ISS report is missing or stale, a qualified current
+receiver window may supply the selected gust. Otherwise the
+selected gust is unavailable.
+
+### Qualification criteria
+
+| Criterion | Threshold |
+| --- | --- |
+| Receiver history window | 600 seconds |
+| Minimum receiver sample count | 180 |
+| Minimum receiver history span | 590 seconds |
+| Maximum receiver history span | 600 seconds |
+| Maximum ISS report age | 120 seconds |
+| Strict maximum uncovered window gap | 12 seconds |
+| Maximum current receiver sample age for fallback | 10 seconds |
+
+Maximum-gap calculations include the leading and trailing
+boundaries of the receiver history window.
+
+Historical comparison metrics retain the original sample-count
+and span qualification criteria. Strict hybrid selection also
+requires the maximum-gap criterion.
+
+The thresholds are experimental and are not independently
+validated measurement accuracy guarantees.
+
+Shadow summaries distinguish historical comparison qualification
+from strict selection qualification, and report selected source,
+selection reason, competing hybrid values and receiver coverage.
+
+### Experimental limitations
+
+The receiver reference is also an input to the hybrid algorithm.
+Consequently, agreement with the receiver is not independent
+evidence of absolute gust accuracy.
+
+The hybrid calculation does not alter RF acquisition,
+demodulation, synchronization, early-arrival handling or standard
+weather observations.
+
+Synthetic tests establish algorithm behavior under simulated
+conditions. Physical high-wind response and long-term hardware
+reliability require separate validation.
+
+See [the controlled wind experiment procedure](wind-experiment.md)
+for capture and replay instructions.
