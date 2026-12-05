@@ -5,7 +5,15 @@ All speeds are expressed in mph.
 """
 
 from collections import deque
+from datetime import datetime, timezone
+import json
+import logging
 from math import isfinite
+from pathlib import Path
+from queue import Empty, Full, Queue
+from threading import Event, Lock, Thread
+from time import monotonic, time
+from uuid import uuid4
 
 
 class WindHistory:
@@ -130,3 +138,216 @@ class WindHistory:
                 and iss_age <= self.iss_max_age_seconds
             ),
         }
+
+
+
+class WindCapture:
+    """Optional bounded, asynchronous wind observation capture.
+
+    Capture files contain versioned JSON Lines records. The producer
+    never performs filesystem operations or waits for queue capacity.
+    """
+
+    SCHEMA_VERSION = 1
+    FOOTER_RESERVE = 1024
+
+    def __init__(self, directory, duration_seconds=3600,
+                 max_bytes=25 * 1024 * 1024, queue_size=1024):
+        self.directory = Path(directory)
+        self.duration_seconds = int(duration_seconds)
+        self.max_bytes = int(max_bytes)
+        self.queue_size = int(queue_size)
+
+        if not 1 <= self.duration_seconds <= 86400:
+            raise ValueError("Wind capture duration must be 1-86400 seconds")
+        if self.max_bytes < 4096:
+            raise ValueError("Wind capture byte limit must be at least 4096")
+        if not 1 <= self.queue_size <= 65536:
+            raise ValueError("Invalid wind capture queue size")
+
+        self._queue = Queue(maxsize=self.queue_size)
+        self._stop = Event()
+        self._lock = Lock()
+        self._thread = None
+        self._deadline = None
+        self.path = None
+        self.sequence = 0
+        self.written = 0
+        self.dropped = 0
+        self.write_failures = 0
+        self.reason = None
+
+    def start(self):
+        """Start one bounded capture session."""
+        if self._thread is not None:
+            raise RuntimeError("Wind capture already started")
+
+        self._deadline = monotonic() + self.duration_seconds
+        self._thread = Thread(
+            target=self._writer,
+            name="rtldavis-wind-capture",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def observe(self, observation):
+        """Queue an observation without blocking on filesystem I/O."""
+        with self._lock:
+            if self._stop.is_set() or self._deadline is None:
+                return False
+
+            if monotonic() >= self._deadline:
+                self.reason = self.reason or "duration"
+                self._stop.set()
+                return False
+
+            self.sequence += 1
+
+            record = dict(observation)
+            record["kind"] = "observation"
+            record["sequence"] = self.sequence
+
+            try:
+                self._queue.put_nowait(record)
+            except Full:
+                self.dropped += 1
+                return False
+
+            return True
+
+    @staticmethod
+    def _encode(record):
+        return (
+            json.dumps(
+                record,
+                allow_nan=False,
+                separators=(",", ":"),
+            ) + "\n"
+        ).encode("utf-8")
+
+    STOP_REASON_PRIORITY = {
+        "complete": 0,
+        "shutdown": 1,
+        "duration": 2,
+        "storage_limit": 3,
+        "write_failure": 4,
+    }
+
+    def _request_stop(self, reason):
+        """Stop capture while preserving the most significant reason."""
+        with self._lock:
+            current = self.STOP_REASON_PRIORITY.get(self.reason, -1)
+            incoming = self.STOP_REASON_PRIORITY[reason]
+
+            if incoming > current:
+                self.reason = reason
+
+            self._stop.set()
+
+    def _writer(self):
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True)
+
+            # Existing captures are retained. Refuse to exceed the
+            # configured storage budget instead of deleting evidence.
+            used = sum(
+                path.stat().st_size
+                for path in self.directory.glob("wind-*.jsonl")
+                if path.is_file() and not path.is_symlink()
+            )
+            budget = self.max_bytes - used
+
+            if budget < 4096:
+                self._request_stop("storage_limit")
+                return
+
+            stamp = datetime.now(timezone.utc).strftime(
+                "%Y%m%dT%H%M%SZ"
+            )
+
+            self.path = self.directory / (
+                "wind-%s-%s.jsonl" % (stamp, uuid4().hex)
+            )
+
+            total = 0
+
+            with self.path.open("xb") as stream:
+                header = self._encode({
+                    "kind": "header",
+                    "schema_version": self.SCHEMA_VERSION,
+                    "speed_units": "mph",
+                    "timestamp_units": "seconds",
+                    "started_utc": time(),
+                    "duration_seconds": self.duration_seconds,
+                    "queue_size": self.queue_size,
+                })
+
+                stream.write(header)
+                total += len(header)
+                stream.flush()
+
+                while True:
+                    if monotonic() >= self._deadline:
+                        self._request_stop("duration")
+
+                    if self._stop.is_set() and self._queue.empty():
+                        break
+
+                    try:
+                        record = self._queue.get(timeout=0.2)
+                    except Empty:
+                        continue
+
+                    encoded = self._encode(record)
+
+                    if total + len(encoded) + self.FOOTER_RESERVE > budget:
+                        self._request_stop("storage_limit")
+                        break
+
+                    stream.write(encoded)
+                    stream.flush()
+                    total += len(encoded)
+                    self.written += 1
+
+                self._request_stop("complete")
+
+                footer = self._encode({
+                    "kind": "footer",
+                    "schema_version": self.SCHEMA_VERSION,
+                    "reason": self.reason,
+                    "finished_utc": time(),
+                    "observations_seen": self.sequence,
+                    "observations_written": self.written,
+                    "observations_dropped": self.sequence - self.written,
+                    "queue_drops": self.dropped,
+                    "write_failures": self.write_failures,
+                })
+
+                stream.write(footer)
+                stream.flush()
+
+        except Exception:
+            self.write_failures += 1
+            self._request_stop("write_failure")
+            logging.getLogger(__name__).exception(
+                "Wind observation capture failed"
+            )
+
+        finally:
+            self._request_stop("complete")
+            logging.getLogger(__name__).info(
+                "Wind capture finished: reason=%s seen=%d "
+                "written=%d dropped=%d write_failures=%d",
+                self.reason, self.sequence, self.written,
+                self.sequence - self.written, self.write_failures,
+            )
+
+    def close(self, timeout=5):
+        """Request shutdown and drain queued observations."""
+        self._request_stop("shutdown")
+
+        if self._thread is not None:
+            self._thread.join(timeout)
+            return not self._thread.is_alive()
+
+        return True

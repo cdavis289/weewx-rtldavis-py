@@ -45,7 +45,7 @@ import user.rtldavis_receiver
 from user.rtldavis_gust_diagnostics import GustDiagnostics
 from user.rtldavis_diagnostic_storage import prune_captures
 from user.rtldavis_frame_diagnostics import FrameDiagnostics
-from user.rtldavis_wind_validation import WindHistory
+from user.rtldavis_wind_validation import WindCapture, WindHistory
 
 # Use new-style weewx logging
 import weeutil.logger
@@ -528,6 +528,16 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
         )
         self._wind_summary_seconds = max(1, int(stn_dict.get("wind_validation_summary_seconds", 60))) if self._wind_history is not None else None
         self._wind_summary_next = time.monotonic() + self._wind_summary_seconds if self._wind_summary_seconds is not None else None
+        self._wind_capture = None
+        if tobool(stn_dict.get('wind_capture_enabled', False)):
+            self._wind_capture = WindCapture(
+                stn_dict.get('wind_capture_path', '/data/wind-captures'),
+                duration_seconds=stn_dict.get(
+                    'wind_capture_duration_seconds', 3600),
+                max_bytes=stn_dict.get(
+                    'wind_capture_max_bytes', 25 * 1024 * 1024),
+                queue_size=stn_dict.get(
+                    'wind_capture_queue_size', 1024))
         self._gust_diagnostics = None
         if tobool(stn_dict.get('gust_diagnostics_enabled', False)):
             self._gust_diagnostics = GustDiagnostics(
@@ -635,6 +645,8 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
         # Set per loop by genLoopPackets; see there.
         self.transm_to_store = None
         self._radio.start()
+        if self._wind_capture is not None:
+            self._wind_capture.start()
 
         # bind to new archive record events so that we can update the rf
         # stats on each archive record.
@@ -824,6 +836,12 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
         try:
             self._radio.stop()
         finally:
+            try:
+                capture = getattr(self, '_wind_capture', None)
+                if capture is not None and not capture.close():
+                    log.warning("Wind capture shutdown timed out")
+            except Exception:
+                log.exception("Wind capture shutdown failed")
             try:
                 if self._gust_diagnostics is not None:
                     self._gust_diagnostics.flush()
@@ -1021,6 +1039,39 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
         counts = list(frame.counts[:4]) + [0] * (4 - len(frame.counts[:4]))
         self._update_stats(*counts)
         data = self.parse_readings(frame.payload)
+        capture = getattr(self, '_wind_capture', None)
+        if capture is not None and (
+                'wind_speed' in data or 'wind_gust' in data):
+            try:
+                frame_time = getattr(frame, 'time', None)
+                if frame_time is None:
+                    frame_time = time.monotonic()
+                speed = data.get('wind_speed')
+                gust = data.get('wind_gust')
+                corrected = data.get('wind_gust_10_corrected')
+                capture.observe({
+                    'monotonic': float(frame_time),
+                    'timestamp_utc': time.time() - max(
+                        0.0, time.monotonic() - frame_time),
+                    'transmitter': int(frame.transmitter),
+                    'payload': bytes(frame.payload).hex(),
+                    'message_type': int(frame.payload[0] >> 4),
+                    'wind_speed_mph': (
+                        float(speed / MPH_TO_MPS)
+                        if speed is not None else None),
+                    'wind_speed_raw': data.get('wind_speed_raw'),
+                    'wind_speed_fraction': data.get('wind_speed_fraction'),
+                    'wind_direction': data.get('wind_dir'),
+                    'iss_gust_raw_mph': (
+                        float(gust / MPH_TO_MPS)
+                        if gust is not None else None),
+                    'iss_gust_corrected_mph': (
+                        float(corrected / MPH_TO_MPS)
+                        if corrected is not None else None),
+                    'frequency_offset_hz': float(frame.frequency_offset),
+                })
+            except Exception:
+                log.exception("Wind observation capture failed")
         wind_archive = {}
         if self._wind_history is not None:
             try:
