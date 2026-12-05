@@ -118,6 +118,9 @@ class WindHistory:
             "rxWindGust10": max(ten_minute) if ten_minute else None,
             "rxSampleCount5": len(five_minute),
             "rxSampleCount10": len(ten_minute),
+            "rxLatestSampleAgeSeconds": (
+                now - samples[-1][0] if samples else None
+            ),
             "rxHistorySpanSeconds": (
                 now - samples[0][0] if samples else 0
             ),
@@ -351,3 +354,120 @@ class WindCapture:
             return not self._thread.is_alive()
 
         return True
+
+
+
+# Preserve the Candidate 3 comparison qualification thresholds.
+MIN_RECEIVER_SAMPLES = 180
+MIN_RECEIVER_SPAN = 590
+MAX_RECEIVER_SPAN = 600
+MAX_RECEIVER_SAMPLE_AGE = 10
+
+
+def valid_wind_speed(value):
+    """Return whether a wind speed is finite and nonnegative."""
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and isfinite(value)
+        and value >= 0
+    )
+
+
+def qualified_receiver_window(speed, samples, span):
+    """Check receiver history coverage for a gust comparison."""
+    return (
+        valid_wind_speed(speed)
+        and type(samples) is int
+        and samples >= MIN_RECEIVER_SAMPLES
+        and valid_wind_speed(span)
+        and MIN_RECEIVER_SPAN <= span <= MAX_RECEIVER_SPAN
+    )
+
+
+def select_hybrid_gust(snapshot):
+    """Select a diagnostic ten-minute gust without changing weather data.
+
+    Fresh ISS observations use their report-aligned receiver window.
+    Without a fresh ISS observation, a qualified current receiver
+    window may provide the fallback.
+
+    All speeds are in mph.
+    """
+    raw = snapshot.get("issWindGust10")
+    corrected = snapshot.get("issWindGust10Corrected")
+    aligned = snapshot.get("rxWindGust10AtIss")
+    current = snapshot.get("rxWindGust10")
+
+    iss_valid = (
+        snapshot.get("issFresh") is True
+        and valid_wind_speed(raw)
+    )
+
+    aligned_valid = qualified_receiver_window(
+        aligned,
+        snapshot.get("issRxSampleCount"),
+        snapshot.get("issRxHistorySpanSeconds"),
+    )
+
+    latest_age = snapshot.get("rxLatestSampleAgeSeconds")
+
+    current_valid = (
+        qualified_receiver_window(
+            current,
+            snapshot.get("rxSampleCount10"),
+            snapshot.get("rxHistorySpanSeconds"),
+        )
+        and valid_wind_speed(latest_age)
+        and latest_age <= MAX_RECEIVER_SAMPLE_AGE
+    )
+
+    result = {
+        "selected_mph": None,
+        "source": "unavailable",
+        "reason": "no_valid_observation",
+        "iss_valid": iss_valid,
+        "aligned_receiver_valid": aligned_valid,
+        "current_receiver_valid": current_valid,
+        "comparison_qualified": False,
+        "raw_hybrid_mph": None,
+        "corrected_hybrid_mph": None,
+    }
+
+    if iss_valid and aligned_valid:
+        selected = max(raw, aligned)
+
+        if raw > aligned:
+            source = "iss"
+        elif aligned > raw:
+            source = "receiver"
+        else:
+            source = "equal"
+
+        result.update({
+            "selected_mph": selected,
+            "source": source,
+            "reason": "aligned_comparison",
+            "comparison_qualified": True,
+            "raw_hybrid_mph": selected,
+            "corrected_hybrid_mph": (
+                max(corrected, aligned)
+                if valid_wind_speed(corrected) else None
+            ),
+        })
+
+    elif iss_valid:
+        result.update({
+            "selected_mph": raw,
+            "source": "iss",
+            "reason": "receiver_unqualified",
+        })
+
+    elif current_valid:
+        result.update({
+            "selected_mph": current,
+            "source": "receiver",
+            "reason": "iss_unavailable_or_stale",
+        })
+
+    return result

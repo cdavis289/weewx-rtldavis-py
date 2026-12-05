@@ -11,12 +11,13 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "bin")
 )
 
-from user.rtldavis_wind_validation import WindHistory
-
-
-MIN_RECEIVER_SAMPLES = 180
-MIN_RECEIVER_SPAN = 590
-MAX_RECEIVER_SPAN = 600
+from user.rtldavis_wind_validation import (
+    WindHistory,
+    MIN_RECEIVER_SAMPLES,
+    MIN_RECEIVER_SPAN,
+    MAX_RECEIVER_SPAN,
+    select_hybrid_gust,
+)
 
 
 def number(value, name, optional=False):
@@ -203,30 +204,11 @@ def replay(observations):
         samples = snapshot["issRxSampleCount"]
         span = snapshot["issRxHistorySpanSeconds"]
 
-        qualified = (
-            reference is not None
-            and samples >= MIN_RECEIVER_SAMPLES
-            and MIN_RECEIVER_SPAN <= span <= MAX_RECEIVER_SPAN
-        )
-
-        # Exploratory comparisons only. Do not promote unqualified
-        # receiver windows into the hybrid calculation.
-        raw_hybrid = None
-        corrected_hybrid = None
-        source = None
-
-        if qualified:
-            raw_hybrid = max(raw, reference)
-
-            if corrected is not None:
-                corrected_hybrid = max(corrected, reference)
-
-            if raw > reference:
-                source = "iss"
-            elif reference > raw:
-                source = "receiver"
-            else:
-                source = "equal"
+        hybrid = select_hybrid_gust(snapshot)
+        qualified = hybrid["comparison_qualified"]
+        raw_hybrid = hybrid["raw_hybrid_mph"]
+        corrected_hybrid = hybrid["corrected_hybrid_mph"]
+        source = hybrid["source"] if qualified else None
 
         reports.append({
             "sequence": observation["sequence"],
@@ -241,6 +223,9 @@ def replay(observations):
             "raw_hybrid_mph": raw_hybrid,
             "corrected_hybrid_mph": corrected_hybrid,
             "raw_hybrid_source": source,
+            "selected_hybrid_mph": hybrid["selected_mph"],
+            "selected_hybrid_source": hybrid["source"],
+            "selection_reason": hybrid["reason"],
         })
 
     return reports

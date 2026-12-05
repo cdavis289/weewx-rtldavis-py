@@ -45,7 +45,8 @@ import user.rtldavis_receiver
 from user.rtldavis_gust_diagnostics import GustDiagnostics
 from user.rtldavis_diagnostic_storage import prune_captures
 from user.rtldavis_frame_diagnostics import FrameDiagnostics
-from user.rtldavis_wind_validation import WindCapture, WindHistory
+from user.rtldavis_wind_validation import (
+    WindCapture, WindHistory, select_hybrid_gust)
 
 # Use new-style weewx logging
 import weeutil.logger
@@ -521,9 +522,13 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
         self._save_pct_good_per_transmitter = tobool(stn_dict.get('save_pct_good_per_transmitter', False))
         self._frame_diagnostics = (FrameDiagnostics() if tobool(
             stn_dict.get('frame_diagnostics_enabled', False)) else None)
+        self._wind_hybrid_shadow_enabled = tobool(
+            stn_dict.get('wind_hybrid_shadow_enabled', False))
         self._wind_history = (
-            WindHistory() if (self._wind_validation_archive_enabled or tobool(
-                stn_dict.get('wind_validation_enabled', False)))
+            WindHistory() if (
+                self._wind_validation_archive_enabled
+                or self._wind_hybrid_shadow_enabled
+                or tobool(stn_dict.get('wind_validation_enabled', False)))
             else None
         )
         self._wind_summary_seconds = max(1, int(stn_dict.get("wind_validation_summary_seconds", 60))) if self._wind_history is not None else None
@@ -868,6 +873,17 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
         try:
             summary = self._wind_history.snapshot(now)
             log.info("Wind validation rx5=%s mph rx10=%s mph tx10=%s mph tx10_corrected=%s mph rx10_at_iss=%s mph tx_age=%s s tx_fresh=%s samples5=%d samples10=%d span=%.1f s", summary["rxWindGust5"], summary["rxWindGust10"], summary["issWindGust10"], summary["issWindGust10Corrected"], summary["rxWindGust10AtIss"], summary["issAgeSeconds"], summary["issFresh"], summary["rxSampleCount5"], summary["rxSampleCount10"], summary["rxHistorySpanSeconds"])
+            if getattr(self, "_wind_hybrid_shadow_enabled", False):
+                hybrid = select_hybrid_gust(summary)
+                log.info(
+                    "Wind hybrid shadow selected=%s mph source=%s "
+                    "reason=%s qualified=%s raw_hybrid=%s mph "
+                    "corrected_hybrid=%s mph current_rx_valid=%s",
+                    hybrid["selected_mph"], hybrid["source"],
+                    hybrid["reason"], hybrid["comparison_qualified"],
+                    hybrid["raw_hybrid_mph"],
+                    hybrid["corrected_hybrid_mph"],
+                    hybrid["current_receiver_valid"])
         except Exception:
             log.exception("Wind validation summary failed")
 
