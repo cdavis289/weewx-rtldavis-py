@@ -35,7 +35,9 @@ def test_driver_capture_replays_successfully(
     capture.start()
     driver._wind_capture = capture
 
-    start = monotonic() - 600
+    # Use deterministic synthetic timestamps independent of
+    # runner uptime and the host monotonic clock origin.
+    start = 1000.0
     online = None
 
     try:
