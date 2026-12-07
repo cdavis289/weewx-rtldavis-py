@@ -297,3 +297,51 @@ def test_fractional_gust_preserves_ratio_minimum(tmp_path):
 
     assert saved["gust_mph"] == 25.0625
     assert saved["reasons"] == ["ratio"]
+
+
+def test_receiver_peak_sources_share_one_capture(tmp_path):
+    diag = GustDiagnostics(tmp_path, after_seconds=0)
+    diag.check_receiver_observations([
+        ("instantaneous", 10.0, 163.25, None),
+        ("windGust5Rx", 10.0, 163.25, 4.0),
+        ("windGust10Rx", 10.0, 163.25, 3.0),
+    ], timestamp=100)
+    diag.check_receiver_observations([
+        ("windGust10RxAtIss", 10.0, 163.25, 3.0),
+    ], timestamp=160)
+    paths = list(tmp_path.glob("gust-*.json"))
+    assert len(paths) == 1
+    saved = json.loads(paths[0].read_text())
+    assert saved["metadata"]["observation_monotonic"] == 10.0
+    assert saved["metadata"]["receiver_sources"] == [
+        "instantaneous", "windGust5Rx", "windGust10Rx"]
+    assert diag.duplicate_receiver_triggers == 1
+
+    # A new sample with the same magnitude is independent evidence.
+    diag.check_receiver_observations([
+        ("instantaneous", 11.0, 163.25, None),
+    ], timestamp=161)
+    assert len(list(tmp_path.glob("gust-*.json"))) == 2
+
+
+def test_rolling_only_ratio_trigger(tmp_path):
+    diag = GustDiagnostics(tmp_path, after_seconds=0)
+    diag.check_receiver_observations([
+        ("instantaneous", 10.0, 35.0, None),
+    ], timestamp=100)
+    assert not list(tmp_path.glob("gust-*.json"))
+    diag.check_receiver_observations([
+        ("windGust10RxAtIss", 10.0, 35.0, 2.0),
+    ], timestamp=160)
+    saved = json.loads(next(tmp_path.glob("gust-*.json")).read_text())
+    assert saved["reasons"] == ["ratio"]
+    assert saved["metadata"]["source"] == "windGust10RxAtIss"
+
+
+def test_receiver_origin_cache_is_bounded(tmp_path):
+    diag = GustDiagnostics(tmp_path, after_seconds=0, max_frames=2)
+    for origin in range(5):
+        diag.check_receiver_observations([
+            ("instantaneous", origin, 70.0, None),
+        ], timestamp=100 + origin)
+    assert list(diag._receiver_origins) == [3, 4]

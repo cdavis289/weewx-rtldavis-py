@@ -158,3 +158,16 @@ include rejected payload and timing context. Instantaneous gust triggers
 supplement existing archive and type-9 triggers. No change to the hybrid
 wind correction is intended. Complete candidate 4 blower testing before
 candidate 5 deployment. Draft: offline test and integration review required.
+
+### Candidate 5 rolling receiver gust evidence
+
+The optional gust collector now evaluates instantaneous, five-minute,
+ten-minute and ISS-aligned receiver peaks on the LOOP path (before archive
+aggregation). The original monotonic sample timestamp identifies each peak.
+Sources sharing an origin are grouped and repeated rolling triggers for a
+captured sample are suppressed using a bounded, process-local cache. The
+mean of each receiver window supports the existing ratio threshold. Legacy
+archive and Type 9 triggers remain independent because their scalar gusts
+cannot reliably identify an originating RF sample. Neither archive fields
+nor hybrid selection are modified. RF summaries expose the suppressed
+receiver-trigger count under gust storage diagnostics.

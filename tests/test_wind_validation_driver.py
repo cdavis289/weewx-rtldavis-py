@@ -292,3 +292,29 @@ def test_archive_diagnostics_reject_conflicting_accumulator(monkeypatch):
             'Rtldavis': {'wind_validation_archive_enabled': 'true'},
             'Accumulator': {'windGust10Raw': {'extractor': 'avg'}},
         })
+
+
+def test_rolling_gust_diagnostics_preserve_packets(monkeypatch, tmp_path):
+    import json
+
+    monkeypatch.setattr(rtldavis_receiver.Radio, 'start', lambda self: None)
+    config = {'Rtldavis': {
+        'wind_validation_enabled': 'true',
+        'gust_diagnostics_enabled': 'true',
+        'gust_diagnostics_path': str(tmp_path),
+        'gust_capture_after_seconds': '0',
+    }}
+    driver = rtl.RtldavisDriver(None, config)
+    plain = make_driver(monkeypatch, enabled=True)
+    for frame in (make_frame(8, 1, 100),
+                  make_frame(8, 110, 103),
+                  make_frame(8, 1, 106),
+                  make_frame(9, 1, 109, gust=2)):
+        assert driver._frame_to_packet(frame) == plain._frame_to_packet(frame)
+    captures = list(tmp_path.glob('gust-*.json'))
+    assert len(captures) == 1
+    document = json.loads(captures[0].read_text())
+    assert document['metadata']['observation_monotonic'] == 103
+    assert set(document['metadata']['receiver_sources']) == {
+        'instantaneous', 'windGust5Rx', 'windGust10Rx'}
+    assert driver._gust_diagnostics.duplicate_receiver_triggers >= 2
