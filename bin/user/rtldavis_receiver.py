@@ -344,7 +344,9 @@ class Receiver:
                         self.receiver_diagnostics.observe(
                             'candidate_rejected', timestamp=now, **fields)
                         self.receiver_diagnostics.trigger(
-                            'off_schedule_candidate', timestamp=now, **fields)
+                            'off_schedule_candidate', timestamp=now,
+                            **{key: value for key, value in fields.items()
+                               if key != 'reason'})
                     log.warning(
                         'ignoring off-schedule candidate for channel %d: %+.1f ms '
                         '(freq error %+.0f Hz) payload=%s',

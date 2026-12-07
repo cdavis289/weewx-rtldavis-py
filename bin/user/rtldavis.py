@@ -1132,7 +1132,7 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
                     self._gust_diagnostics.check(
                         data['wind_speed'] / MPH_TO_MPS,
                         timestamp=time.time(), source='instantaneous',
-                        observation_monotonic=frame_time if self._wind_history is not None else frame.time,
+                        observation_monotonic=getattr(frame, 'time', None),
                         payload_hex=frame.payload.hex())
                 if 'wind_gust' in data:
                     self._gust_diagnostics.check(
