@@ -596,7 +596,9 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
         loginf('log_humidity_raw %s' % self._log_humidity_raw)
 
         receiver = user.rtldavis_receiver.Receiver(
-            self.frequency, [i for i in range(8) if self.transmitters & (1 << i)], self.ppm)
+            self.frequency, [i for i in range(8) if self.transmitters & (1 << i)], self.ppm,
+            timing_tolerance=stn_dict.get('timing_tolerance', 0.100))
+        loginf('timing_tolerance %.3f seconds' % receiver.timing_tolerance)
         self._radio = user.rtldavis_receiver.Radio(receiver, self.device, self.gain)
         self._receiver_diagnostics = None
         self._receiver_path = None
@@ -942,6 +944,7 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
             sources.append(("gust_storage", {
                 "dropped_captures": gust.dropped_captures,
                 "write_failures": gust.write_failures,
+                "duplicate_receiver_triggers": gust.duplicate_receiver_triggers,
             }))
         for label, counts in sources:
             counts = dict(counts)
@@ -1094,6 +1097,7 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
             except Exception:
                 log.exception("Wind observation capture failed")
         wind_archive = {}
+        receiver_peaks = []
         if self._wind_history is not None:
             try:
                 frame_time = getattr(frame, 'time', None)
@@ -1108,6 +1112,9 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
                         corrected_mph=data['wind_gust_10_corrected'] / MPH_TO_MPS)
                 if self._wind_validation_archive_enabled and 'wind_speed' in data:
                     wind_archive = self._wind_archive_observations(
+                        frame_time, 'wind_gust' in data)
+                if self._gust_diagnostics is not None and 'wind_speed' in data:
+                    receiver_peaks = self._wind_history.receiver_peak_observations(
                         frame_time, 'wind_gust' in data)
             except Exception:
                 log.exception('Wind validation history update failed')
@@ -1125,7 +1132,17 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
                     frame.payload, timestamp=time.time(),
                     transmitter=frame.transmitter,
                     frequency_offset=frame.frequency_offset,
-                    counts=list(frame.counts))
+                    counts=list(frame.counts),
+                    observation_monotonic=getattr(frame, 'time', None))
+                if 'wind_speed' in data:
+                    origin = getattr(frame, 'time', None)
+                    if origin is None and self._wind_history is not None:
+                        origin = frame_time
+                    receiver_peaks.insert(0, (
+                        'instantaneous', origin,
+                        data['wind_speed'] / MPH_TO_MPS, None))
+                    self._gust_diagnostics.check_receiver_observations(
+                        receiver_peaks, timestamp=time.time())
                 if 'wind_gust' in data:
                     self._gust_diagnostics.check(
                         data['wind_gust'] / MPH_TO_MPS,

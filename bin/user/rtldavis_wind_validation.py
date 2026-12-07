@@ -102,6 +102,30 @@ class WindHistory:
                 self.samples, now, self.window_seconds),
         )
 
+    def receiver_peak_observations(self, timestamp, is_report=False):
+        """Return peak identities and means for diagnostic-only capture.
+
+        The earliest equal maximum is retained as the rolling peak identity.
+        This method does not mutate history or the ISS report bundle.
+        """
+        now = float(timestamp)
+        samples = [(when, speed) for when, speed in self.samples
+                   if now - self.window_seconds <= when <= now]
+        windows = [
+            ('windGust5Rx', [sample for sample in samples
+                             if sample[0] >= now - 300]),
+            ('windGust10Rx', samples),
+        ]
+        if is_report:
+            windows.append(('windGust10RxAtIss', samples))
+        observations = []
+        for source, window in windows:
+            if window:
+                origin, speed = max(window, key=lambda sample: sample[1])
+                average = sum(value for _, value in window) / len(window)
+                observations.append((source, origin, speed, average))
+        return observations
+
     def snapshot(self, timestamp):
         """Return diagnostic measurements without advancing observation time."""
         now = float(timestamp)

@@ -85,3 +85,6 @@ def test_timing_guard_rejection_records_diagnostic_event():
     assert event["early_by_ms"] == 800.0
     assert event["frequency_error_hz"] == -6150.0
     assert event["expected_visit_monotonic"] == expected
+    assert event["timing_error_ms"] == -800.0
+    assert event["payload_hex"] == candidate.payload.hex()
+    assert receiver.receiver_diagnostics._active["reason"] == "off_schedule_candidate"

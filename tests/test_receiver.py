@@ -133,7 +133,8 @@ def test_second_decode_of_a_burst_is_ignored():
     second = dsp.Candidate(70, bytes.fromhex('E0019E310300E26A'), 0.0)
     assert rx._accept(first, 10.0, *tuning) is not None
     assert rx._accept(second, 10.000262, *tuning) is None
-    assert rx._accept(dsp.Candidate(0, bytes.fromhex('E001BE730300A6E9'), 0.0), 30.5, *tuning)
+    assert rx._accept(dsp.Candidate(0, bytes.fromhex('E001BE730300A6E9'), 0.0),
+                      10.0 + receiver.transmitter_period(0), rx.channel, rx.frequency)
 
 
 def test_unconfigured_transmitter_does_not_lock_the_frequency():
@@ -180,7 +181,9 @@ def test_frames_of_one_block_keep_the_channel_they_were_sampled_on():
         # receiver before transmitter 0's second frame is handled.
         [burst(2, 8300), burst(0, 12000)]])
     frames = rx.feed(bytes(2 * BLOCK), BLOCK / FS)
-    frames += rx.feed(bytes(2 * BLOCK), 5.0)
+    # Place transmitter 0's second frame on its actual predicted slot.
+    end = receiver.transmitter_period(0) + (2 * BLOCK - 12000 + 100) / FS
+    frames += rx.feed(bytes(2 * BLOCK), end)
     assert rx.channel != channel
     assert [frame.channel for frame in frames] == [channel] * 4
 

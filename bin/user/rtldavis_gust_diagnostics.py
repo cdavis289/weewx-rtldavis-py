@@ -2,7 +2,7 @@
 
 This module does not modify, filter, or validate weather observations.
 """
-from collections import deque
+from collections import OrderedDict, deque
 from datetime import datetime, timezone
 import json
 import logging
@@ -48,6 +48,9 @@ class GustDiagnostics:
         self.retention_callback = retention_callback
         self.retry_seconds = max(0.0, float(retry_seconds))
         self._retry_at = 0.0
+        # Bounded, process-local identities of RF samples already captured.
+        self._receiver_origins = OrderedDict()
+        self.duplicate_receiver_triggers = 0
 
     def _queue_active(self):
         if self.active is None:
@@ -89,6 +92,48 @@ class GustDiagnostics:
                 self.active["truncated_frames"] += 1
 
             frames.append(dict(item))
+
+    def check_receiver_observations(self, observations, timestamp=None):
+        """Capture receiver peaks once per originating monotonic sample.
+
+        Each observation is (source, origin, speed_mph, average_mph).
+        Sources referring to one sample are combined before triggering.
+        Existing archive and ISS triggers remain independent: their
+        provenance cannot in general be established from a scalar gust.
+        """
+        grouped = {}
+        for source, origin, speed, average in observations:
+            if origin is None:
+                # Legacy callers without a frame clock cannot be deduplicated.
+                self.check(speed, average, timestamp=timestamp, source=source)
+                continue
+            grouped.setdefault(origin, []).append((source, speed, average))
+
+        for origin, entries in grouped.items():
+            speed = max(entry[1] for entry in entries)
+            averages = [entry[2] for entry in entries
+                        if entry[2] is not None and entry[2] > 0]
+            average = min(averages) if averages else None
+            anomalous = (
+                speed >= self.absolute_mph
+                or (average is not None and speed >= self.ratio_minimum_mph
+                    and speed / average >= self.ratio)
+            )
+            if not anomalous:
+                continue
+            if origin in self._receiver_origins:
+                self.duplicate_receiver_triggers += 1
+                continue
+            if self.check(
+                    speed, average, timestamp=timestamp,
+                    source=entries[0][0], observation_monotonic=origin,
+                    receiver_sources=[entry[0] for entry in entries],
+                    receiver_observations=[
+                        dict(source=source, speed_mph=value, average_mph=avg)
+                        for source, value, avg in entries]):
+                self._receiver_origins[origin] = None
+                if len(self._receiver_origins) > self.max_frames:
+                    self._receiver_origins.popitem(last=False)
 
     def check(self, gust_mph, average_mph=None,
               timestamp=None, **metadata):

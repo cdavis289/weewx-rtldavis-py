@@ -56,13 +56,22 @@ def test_valid_frame_after_one_missed_prediction():
     assert rx._missed[0] == 0
 
 
-def test_valid_frame_just_before_timeout_deadline():
+def test_valid_frame_just_inside_timing_window():
     rx = primed()
-    deadline = rx._deadline
     expected = 1000.0 + PERIOD
-    assert deadline > expected
-    assert rx._accept(candidate(), deadline - 0.001, rx.channel, rx.frequency) is not None
-    assert rx._last_visit[0] == pytest.approx(deadline - 0.001)
+    arrival = expected + 0.099
+    assert rx._deadline > arrival
+    assert rx._accept(candidate(), arrival, rx.channel, rx.frequency) is not None
+    assert rx._last_visit[0] == pytest.approx(arrival)
+
+
+def test_late_frame_just_before_timeout_deadline_is_rejected():
+    rx = primed()
+    before = snapshot(rx)
+    arrival = rx._deadline - 0.001
+    assert rx._accept(candidate(), arrival, rx.channel, rx.frequency) is None
+    assert snapshot(rx) == before
+    assert rx.diagnostic_counts['timing_late_suppressed'] == 1
 
 def test_candidate_after_expired_deadline_is_rejected_without_reanchoring():
     """A candidate after an expired reception window must not reanchor the schedule."""
