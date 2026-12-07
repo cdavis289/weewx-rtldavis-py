@@ -596,7 +596,9 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
         loginf('log_humidity_raw %s' % self._log_humidity_raw)
 
         receiver = user.rtldavis_receiver.Receiver(
-            self.frequency, [i for i in range(8) if self.transmitters & (1 << i)], self.ppm)
+            self.frequency, [i for i in range(8) if self.transmitters & (1 << i)], self.ppm,
+            timing_tolerance=stn_dict.get('timing_tolerance', 0.100))
+        loginf('timing_tolerance %.3f seconds' % receiver.timing_tolerance)
         self._radio = user.rtldavis_receiver.Radio(receiver, self.device, self.gain)
         self._receiver_diagnostics = None
         self._receiver_path = None
@@ -1126,6 +1128,12 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
                     transmitter=frame.transmitter,
                     frequency_offset=frame.frequency_offset,
                     counts=list(frame.counts))
+                if 'wind_speed' in data:
+                    self._gust_diagnostics.check(
+                        data['wind_speed'] / MPH_TO_MPS,
+                        timestamp=time.time(), source='instantaneous',
+                        observation_monotonic=frame_time if self._wind_history is not None else frame.time,
+                        payload_hex=frame.payload.hex())
                 if 'wind_gust' in data:
                     self._gust_diagnostics.check(
                         data['wind_gust'] / MPH_TO_MPS,

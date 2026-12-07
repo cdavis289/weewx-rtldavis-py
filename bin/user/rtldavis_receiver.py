@@ -39,6 +39,7 @@ import ctypes.util
 import grp
 import importlib
 import logging
+import math
 import os
 import pwd
 import queue
@@ -168,7 +169,11 @@ class Receiver:
             starts there. Default is 0.
     """
 
-    def __init__(self, band, transmitters, ppm=0.0):
+    def __init__(self, band, transmitters, ppm=0.0, timing_tolerance=0.100):
+        self.timing_tolerance = float(timing_tolerance)
+        if not math.isfinite(self.timing_tolerance) or not 0 < self.timing_tolerance < 0.5:
+            raise ValueError('timing_tolerance must be finite and between 0 and 0.5 seconds')
+        self._timing_pending = {}
         self.frequencies, self.pattern = BANDS[band]
         self.band = band
         self.sequence_of = {channel: position for position, channel in enumerate(self.pattern)}
@@ -193,7 +198,16 @@ class Receiver:
                                   'burst_identical': 0,
                                   'burst_different': 0,
                                   'timing_early_suppressed': 0,
+                                  'timing_late_suppressed': 0,
+                                  'timing_rejection_recovered': 0,
+                                  'timing_rejection_missed': 0,
+                                  'timing_rejection_unresolved': 0,
                                   'accepted': 0}
+        for disposition in ('accepted', 'rejected'):
+            for bucket in ('25', '50', '100', '150', '250', '300', 'over300'):
+                self.diagnostic_counts[f'timing_{disposition}_le_{bucket}_ms'] = 0
+        for threshold in (50, 100, 150, 300):
+            self.diagnostic_counts[f'timing_shadow_over_{threshold}_ms'] = 0
         self._last_accepted_payload = {}
         self.receiver_diagnostics = None
         self._receiver_expected_visit = None
@@ -297,37 +311,49 @@ class Receiver:
                     frequency_error_hz=candidate.frequency_error)
             log.debug("ignoring second decode of a burst: %s", candidate.payload.hex())
             return None
-        # Early arrival guard: do not let an implausibly early, CRC-valid candidate
-        # re-anchor the schedule or contaminate frequency learning.
-        # Search/reacquisition is deliberately exempt from this guard.
+        # Compare with the next unconsumed slot for this transmitter.
+        # Never fold an expired slot into an unvisited future RF hop.
         if not self._syncing and transmitter in self.index:
             i = self.index[transmitter]
             last = self._last_visit[i]
             if last is not None:
-                period = transmitter_period(transmitter)
-                expected = last + period
-                # Advance past already missed periods. _timeout() also
-                # advances _last_visit during normal missed-frame handling.
-                while expected + RECEIVE_WINDOW < now:
-                    expected += period
-                if now < expected - 0.300:
-                    self.diagnostic_counts["timing_early_suppressed"] += 1
+                expected = last + transmitter_period(transmitter)
+                delta = now - expected
+                rejected = abs(delta) > self.timing_tolerance + 1e-9
+                self._record_timing(delta, rejected)
+                if rejected:
+                    reason = ('timing_early_suppressed' if delta < 0
+                              else 'timing_late_suppressed')
+                    self.diagnostic_counts[reason] += 1
+                    self._timing_pending[transmitter] = expected
                     if self.receiver_diagnostics is not None:
-                        self.receiver_diagnostics.observe(
-                            "candidate_rejected", timestamp=now,
-                            reason="timing_early_suppressed",
-                            transmitter=transmitter + 1,
-                            rf_channel=channel,
-                            tuned_frequency_hz=frequency,
+                        fields = dict(
+                            reason=reason, transmitter=transmitter + 1,
+                            rf_channel=channel, tuned_frequency_hz=frequency,
                             frequency_error_hz=candidate.frequency_error,
                             expected_visit_monotonic=expected,
-                            early_by_ms=round((expected - now) * 1000, 3))
+                            timing_error_ms=round(delta * 1000, 3),
+                            early_by_ms=round(-delta * 1000, 3),
+                            payload_hex=candidate.payload.hex(),
+                            previous_payload_hex=self._last_accepted_payload.get(
+                                transmitter, b'').hex(),
+                            previous_accepted_monotonic=previous,
+                            crc_valid=True, locked=self.locked,
+                            probation=self._probation is not None,
+                            wind_byte=candidate.payload[1])
+                        self.receiver_diagnostics.observe(
+                            'candidate_rejected', timestamp=now, **fields)
+                        self.receiver_diagnostics.trigger(
+                            'off_schedule_candidate', timestamp=now, **fields)
                     log.warning(
-                        "ignoring early candidate for channel %d: %.1f ms "
-                        "before predicted visit (freq error %+.0f Hz)",
-                        transmitter + 1, (expected - now) * 1000,
-                        candidate.frequency_error)
+                        'ignoring off-schedule candidate for channel %d: %+.1f ms '
+                        '(freq error %+.0f Hz) payload=%s',
+                        transmitter + 1, delta * 1000,
+                        candidate.frequency_error, candidate.payload.hex())
                     return None
+                self._resolve_timing(transmitter, 'recovered', now,
+                                     payload_hex=candidate.payload.hex(),
+                                     timing_error_ms=round(delta * 1000, 3))
         self._accepted[transmitter] = now
         self._last_accepted_payload[transmitter] = candidate.payload
         # Another station's transmitter may be off by a different amount, and
@@ -397,6 +423,28 @@ class Receiver:
         if hop:
             self._hop_next(now)
         return frame
+
+    def _record_timing(self, delta, rejected):
+        """Record disjoint absolute-error buckets and shadow threshold counts."""
+        absolute = abs(delta) * 1000
+        disposition = 'rejected' if rejected else 'accepted'
+        bucket = next((str(n) for n in (25, 50, 100, 150, 250, 300)
+                       if absolute <= n + 1e-6), 'over300')
+        self.diagnostic_counts[f'timing_{disposition}_le_{bucket}_ms'] += 1
+        for threshold in (50, 100, 150, 300):
+            if absolute > threshold + 1e-6:
+                self.diagnostic_counts[f'timing_shadow_over_{threshold}_ms'] += 1
+
+    def _resolve_timing(self, transmitter, outcome, now, **fields):
+        """Resolve one rejected slot, regardless of duplicate candidates."""
+        expected = self._timing_pending.pop(transmitter, None)
+        if expected is not None:
+            self.diagnostic_counts[f'timing_rejection_{outcome}'] += 1
+            if self.receiver_diagnostics is not None:
+                self.receiver_diagnostics.observe(
+                    'timing_rejection_' + outcome, timestamp=now,
+                    transmitter=transmitter + 1,
+                    expected_visit_monotonic=expected, **fields)
 
     def _learn(self, transmitter, channel, offset):
         """Record a measured offset from the band table and return the learned one.
@@ -471,6 +519,8 @@ class Receiver:
 
     def _synchronize(self, now):
         """Listen on the first channel of the sequence until each transmitter sends."""
+        for transmitter in tuple(self._timing_pending):
+            self._resolve_timing(transmitter, 'unresolved', now)
         self._syncing = True
         self._sync_started = now
         self._heard = False
@@ -566,6 +616,7 @@ class Receiver:
             return
         i = self._next
         transmitter = self.transmitters[i]
+        self._resolve_timing(transmitter, 'missed', now)
         self._last_visit[i] += transmitter_period(transmitter)
         self._last_hop[i] = (self._last_hop[i] + 1) % len(self.pattern)
         self._missed[i] += 1

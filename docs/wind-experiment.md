@@ -144,3 +144,17 @@ Retain all original evidence for future replay.
 
 Agreement with a receiver reference that is also an algorithm
 input must not be interpreted as independent accuracy validation.
+
+## Candidate 5 draft: receiver timing hardening
+
+Candidate 5 uses a configurable symmetric `timing_tolerance` in seconds
+(default 0.100). The guard compares the candidate against the next
+unconsumed slot, rejects before learning or hopping, and leaves initial
+acquisition and reacquisition unchanged. The deadline remains unchanged.
+Disjoint absolute-error counters and shadow thresholds are included in RF
+summary logs. A rejected slot is counted once as recovered, missed, or
+unresolved on synchronization reset. Existing bounded receiver captures
+include rejected payload and timing context. Instantaneous gust triggers
+supplement existing archive and type-9 triggers. No change to the hybrid
+wind correction is intended. Complete candidate 4 blower testing before
+candidate 5 deployment. Draft: offline test and integration review required.

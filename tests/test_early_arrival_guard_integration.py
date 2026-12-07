@@ -15,8 +15,8 @@ def candidate(frequency_error=0.0):
     return dsp.Candidate(0, body + dsp.crc16(body).to_bytes(2, 'big'), frequency_error)
 
 
-def primed():
-    rx = receiver.Receiver('US', [TX])
+def primed(tolerance=0.100):
+    rx = receiver.Receiver('US', [TX], timing_tolerance=tolerance)
     rx.start(0.0)
     assert rx._accept(candidate(), 1000.0, rx.channel, rx.frequency) is not None
     assert not rx._syncing
@@ -49,7 +49,7 @@ def test_receiver_guard_keeps_next_legitimate_frame():
 
 @pytest.mark.parametrize('early_seconds', [0.0, 0.05, 0.25, 0.299])
 def test_receiver_guard_allows_normal_and_moderate_early_arrivals(early_seconds):
-    rx = primed()
+    rx = primed(0.300)
     assert rx._accept(candidate(), 1003.0 - early_seconds,
                       rx.channel, rx.frequency) is not None
 
@@ -62,3 +62,38 @@ def test_receiver_guard_does_not_block_search_reacquisition():
     assert rx._accept(candidate(), rx._deadline + 1.0,
                       rx.channel, rx.frequency) is not None
     assert not rx._syncing
+
+@pytest.mark.parametrize('offset', [-0.100, -0.016, 0.0, 0.016, 0.100])
+def test_candidate5_accepts_in_window(offset):
+    rx = primed()
+    assert rx._accept(candidate(), 1003.0 + offset,
+                      rx.channel, rx.frequency) is not None
+
+
+@pytest.mark.parametrize('offset', [-0.101, 0.101, 0.256444])
+def test_candidate5_rejects_off_schedule(offset):
+    rx = primed()
+    before = snapshot(rx)
+    assert rx._accept(candidate(), 1003.0 + offset,
+                      rx.channel, rx.frequency) is None
+    assert snapshot(rx) == before
+
+
+def test_candidate5_real_false_gust_packet():
+    rx = primed()
+    payload = bytes.fromhex('ef6e9f29020694cd')
+    assert dsp.crc16(payload) == 0
+    bad = dsp.Candidate(0, payload, 4095.220260218738)
+    before = snapshot(rx)
+    assert rx._accept(bad, 1002.743556, rx.channel, rx.frequency) is None
+    assert snapshot(rx) == before
+    assert rx._accept(candidate(), 1003.0, rx.channel, rx.frequency) is not None
+    assert rx.diagnostic_counts['timing_rejection_recovered'] == 1
+
+
+def test_candidate5_rejection_slot_missed():
+    rx = primed()
+    assert rx._accept(candidate(), 1002.743556,
+                      rx.channel, rx.frequency) is None
+    rx._timeout(rx._deadline)
+    assert rx.diagnostic_counts['timing_rejection_missed'] == 1
