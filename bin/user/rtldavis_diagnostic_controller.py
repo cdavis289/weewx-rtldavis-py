@@ -74,6 +74,15 @@ class DiagnosticController:
                     'diagnostic_write_retry_seconds', 30))
 
     @staticmethod
+    def detailed_rf_enabled(stn_dict):
+        """Preserve full telemetry for existing summary/capture configurations."""
+        capture = tobool(_receiver_diagnostic_option(
+            stn_dict, "diagnostics_enabled", False))
+        summary = tobool(stn_dict.get("diagnostic_summary_enabled", False))
+        return capture or tobool(stn_dict.get(
+            "detailed_rf_diagnostics_enabled", summary))
+
+    @staticmethod
     def configure_receiver(self, stn_dict, receiver):
         self._receiver_diagnostics = None
         self._receiver_path = None
@@ -215,7 +224,7 @@ class DiagnosticController:
             self._radio.frames.qsize(),
         )
         demodulator = receiver._demodulator
-        if demodulator is not None:
+        if demodulator is not None and demodulator.diagnostic_counts is not None:
             sources.append(('demodulator', demodulator.diagnostic_counts))
         if self._frame_diagnostics is not None:
             sources.append(('frame', self._frame_diagnostics.counts))

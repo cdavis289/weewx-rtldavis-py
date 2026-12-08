@@ -322,6 +322,29 @@ compared directly with Go's CRC or reception counts. The original decoding,
 frame acceptance, and `rxCheckPercent` calculation remain unchanged.
 The first summary includes counts accumulated since the receiver started.
 
+### Detailed RF accounting
+
+By default, detailed RF accounting (CRC threshold attempts, absolute timing
+histograms and shadow timing thresholds) is enabled if periodic RF summaries
+or receiver captures are enabled. With neither enabled, it is skipped.
+To request basic health summaries without detailed accounting:
+
+```ini
+[Rtldavis]
+    diagnostic_summary_enabled = true
+    detailed_rf_diagnostics_enabled = false
+```
+
+Basic counters (accepted frames, burst suppressions, early/late rejections,
+rejection outcomes, missed predictions, synchronization and USB health)
+remain available. Absent detailed counters are omitted, not reported as zero.
+Receiver captures always enable detailed accounting to retain evidence
+compatibility. Existing summary/capture configurations retain their previous
+counter fields without changes. The actual timing guard and CRC checks remain
+active regardless of the accounting setting. The standalone Python Receiver
+and Demodulator constructors retain their detailed-accounting defaults for
+compatibility with existing callers.
+
 The periodic summary also includes:
 
 - Early timing guard suppressions, including zero-count intervals.
