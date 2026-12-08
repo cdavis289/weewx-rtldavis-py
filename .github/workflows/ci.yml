@@ -23,6 +23,6 @@ jobs:
       - run: python -m pip install pytest numpy 'weewx==${{ matrix.weewx }}'
       - run: python -m pytest -q
       - name: Build extension package
-        run: python tools/package.py
+        run: python tools/package.py --variant all
       - name: Validate packaged extension
         run: python tools/validate_package.py

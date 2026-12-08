@@ -10,6 +10,9 @@ import time
 import weewx.units
 
 from weeutil.weeutil import tobool
+from user.rtldavis_driver_support import (
+    StandardController, WIND_VALIDATION_ARCHIVE_GROUPS, _receiver_diagnostic_option)
+
 from user.rtldavis_gust_diagnostics import GustDiagnostics
 from user.rtldavis_diagnostic_storage import prune_captures
 from user.rtldavis_frame_diagnostics import FrameDiagnostics
@@ -18,35 +21,17 @@ from user.rtldavis_wind_validation import (
 
 # Opt-in diagnostic archive observations. Speed values in LOOP packets
 # use METRICWX, durations use seconds, timestamps use Unix epoch seconds.
-WIND_VALIDATION_ARCHIVE_GROUPS = {
-    'windGust10': 'group_speed',
-    'windGust10Raw': 'group_speed',
-    'windGust5Rx': 'group_speed',
-    'windGust10Rx': 'group_speed',
-    'windGust10RxAtIss': 'group_speed',
-    'windGust10Age': 'group_deltatime',
-    'windGust10Timestamp': 'group_time',
-    'windGust5RxSamples': 'group_count',
-    'windGust10RxSamples': 'group_count',
-    'windGust10RxSpan': 'group_deltatime',
-    'windGust10RxSamplesAtIss': 'group_count',
-    'windGust10RxSpanAtIss': 'group_deltatime',
-}
+
 
 # Preserve the existing logger name for downstream log consumers.
 log = logging.getLogger("user.rtldavis")
 
 
-def _receiver_diagnostic_option(config, option, default):
-    """Prefer production names while accepting legacy settings."""
-    return config.get(
-        "receiver_" + option,
-        config.get("phase_c_" + option, default),
-    )
 
 
 
-class DiagnosticController:
+
+class DiagnosticController(StandardController):
     """Manage diagnostic operations without owning receiver decisions."""
 
     @staticmethod
@@ -209,39 +194,17 @@ class DiagnosticController:
             log.exception("Wind validation summary failed")
 
     @staticmethod
+    def validate_config(config):
+        """Full variant accepts existing research settings."""
+
+    @staticmethod
     def _maybe_log_diagnostic_summary(self):
-        if self._diagnostic_summary_next is None:
-            return
-        now = time.monotonic()
-        if now < self._diagnostic_summary_next:
-            return
-        self._diagnostic_summary_next = now + self._diagnostic_summary_seconds
-        receiver = self._radio.receiver
-        radio_counts = dict(self._radio.diagnostic_counts)
-        max_queue_depth = radio_counts.pop('max_queue_depth', 0)
-        sources = [
-            ('receiver', receiver.diagnostic_counts),
-            ('radio', radio_counts),
-        ]
-        log.info('RF diagnostics radio max_queue_depth=%d',
-                 max_queue_depth)
-        last_frame = receiver._last_frame
-        frame_age = (
-            round(max(0.0, now - last_frame), 3)
-            if last_frame is not None else None
-        )
-        log.info(
-            'RF health usb_mode=%s connected=%s syncing=%s '
-            'locked=%s frequency_offset_hz=%.1f '
-            'last_frame_age_seconds=%s frame_queue_depth=%d',
-            'synchronous' if self._radio._synchronous else 'asynchronous',
-            self._radio._dongle is not None,
-            getattr(receiver, '_syncing', None),
-            receiver.locked,
-            receiver.offset,
-            frame_age,
-            self._radio.frames.qsize(),
-        )
+        StandardController._maybe_log_diagnostic_summary(
+            self, DiagnosticController._extra_summary_sources)
+
+    @staticmethod
+    def _extra_summary_sources(self, receiver):
+        sources = []
         demodulator = receiver._demodulator
         if demodulator is not None and demodulator.diagnostic_counts is not None:
             sources.append(('demodulator', demodulator.diagnostic_counts))
@@ -261,14 +224,7 @@ class DiagnosticController:
                 "write_failures": gust.write_failures,
                 "duplicate_receiver_triggers": gust.duplicate_receiver_triggers,
             }))
-        for label, counts in sources:
-            counts = dict(counts)
-            previous = self._diagnostic_summary_previous.get(label, {})
-            delta = {key: value - previous.get(key, 0)
-                     for key, value in counts.items()}
-            self._diagnostic_summary_previous[label] = dict(counts)
-            log.info('RF diagnostics %s interval=%ds counters=%s',
-                     label, self._diagnostic_summary_seconds, delta)
+        return sources
 
     @staticmethod
     def _prune_diagnostic_storage(self):

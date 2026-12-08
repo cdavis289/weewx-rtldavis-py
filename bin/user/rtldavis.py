@@ -42,9 +42,16 @@ from weewx.units import obs_group_dict
 from weeutil.weeutil import tobool
 
 import user.rtldavis_receiver
-from user.rtldavis_diagnostic_controller import (
-    DiagnosticController, WIND_VALIDATION_ARCHIVE_GROUPS,
-    _receiver_diagnostic_option)
+from user.rtldavis_driver_support import (
+    StandardController, WIND_VALIDATION_ARCHIVE_GROUPS, _receiver_diagnostic_option)
+from user.rtldavis_variant import DRIVER_VARIANT
+
+if DRIVER_VARIANT == "diagnostics":
+    from user.rtldavis_diagnostic_controller import DiagnosticController
+elif DRIVER_VARIANT == "standard":
+    DiagnosticController = StandardController
+else:
+    raise ValueError("Unknown RTL-Davis package variant: " + DRIVER_VARIANT)
 
 # Use new-style weewx logging
 import weeutil.logger
@@ -443,11 +450,13 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
             config_dict (dict): WeeWX configuration containing a Rtldavis section.
         """
         loginf('driver version is %s' % DRIVER_VERSION)
+        loginf('driver variant is %s' % DRIVER_VARIANT)
         self.setup_units_rtld_schema()
 
         if engine:
             weewx.engine.StdService.__init__(self, engine, config_dict)
         stn_dict = config_dict.get(DRIVER_NAME, {})
+        DiagnosticController.validate_config(stn_dict)
 
         global DEBUG_PARSE
         DEBUG_PARSE = int(stn_dict.get('debug_parse', DEBUG_PARSE))

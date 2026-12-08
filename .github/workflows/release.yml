@@ -44,13 +44,15 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Build extension archive
-        run: python tools/package.py
+        run: python tools/package.py --variant all
 
       - name: Verify release archive
         env:
           DRIVER_VERSION: ${{ steps.version.outputs.version }}
         run: |
           test -f "dist/weewx-rtldavis-${DRIVER_VERSION}.zip"
+          test -f "dist/weewx-rtldavis-${DRIVER_VERSION}-standard.zip"
+          test -f "dist/weewx-rtldavis-${DRIVER_VERSION}-diagnostics.zip"
 
       - name: Publish production extension archive
         env:
@@ -60,6 +62,8 @@ jobs:
         run: |
           gh release create "$RELEASE_TAG" \
             "dist/weewx-rtldavis-${DRIVER_VERSION}.zip" \
+            "dist/weewx-rtldavis-${DRIVER_VERSION}-standard.zip" \
+            "dist/weewx-rtldavis-${DRIVER_VERSION}-diagnostics.zip" \
             --verify-tag \
             --title "$RELEASE_TAG" \
             --notes-file CHANGELOG.md
