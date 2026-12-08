@@ -99,3 +99,13 @@ over-the-air UTC timestamps.
 Keep the live Candidate 5 experiment and existing production installation
 unchanged during this work. Extended RF validation and performance measurement
 remain necessary before production deployment.
+
+## PR 4 extraction boundary
+
+Experimental archive configuration, unit registration, report age, per-frame
+capture/history/inspection and idle gust flushing now reside in the diagnostic
+controller. The core retains raw and corrected Type 9 decoding and sensor
+mapping. The full package still registers all experimental unit groups at
+import time for compatibility; variant-aware loading is the next step.
+The controller still uses driver-owned state and returns only explicit
+experimental archive additions to the core packet path.

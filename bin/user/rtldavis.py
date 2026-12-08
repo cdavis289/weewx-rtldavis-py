@@ -43,7 +43,8 @@ from weeutil.weeutil import tobool
 
 import user.rtldavis_receiver
 from user.rtldavis_diagnostic_controller import (
-    DiagnosticController, _receiver_diagnostic_option)
+    DiagnosticController, WIND_VALIDATION_ARCHIVE_GROUPS,
+    _receiver_diagnostic_option)
 
 # Use new-style weewx logging
 import weeutil.logger
@@ -63,24 +64,9 @@ DRIVER_NAME = 'Rtldavis'
 DRIVER_VERSION = '0.23.0'
 
 weewx.units.obs_group_dict['frequency'] = 'group_frequency'
-# Opt-in diagnostic archive observations. Speed values in LOOP packets
-# use METRICWX, durations use seconds, timestamps use Unix epoch seconds.
-WIND_VALIDATION_ARCHIVE_GROUPS = {
-    'windGust10': 'group_speed',
-    'windGust10Raw': 'group_speed',
-    'windGust5Rx': 'group_speed',
-    'windGust10Rx': 'group_speed',
-    'windGust10RxAtIss': 'group_speed',
-    'windGust10Age': 'group_deltatime',
-    'windGust10Timestamp': 'group_time',
-    'windGust5RxSamples': 'group_count',
-    'windGust10RxSamples': 'group_count',
-    'windGust10RxSpan': 'group_deltatime',
-    'windGust10RxSamplesAtIss': 'group_count',
-    'windGust10RxSpanAtIss': 'group_deltatime',
-}
-for obs_type, group in WIND_VALIDATION_ARCHIVE_GROUPS.items():
-    obs_group_dict[obs_type] = group
+# The opt-in corrected Type 9 observation belongs to the shared core.
+obs_group_dict['windGust10'] = 'group_speed'
+DiagnosticController.register_wind_archive_units()
 weewx.units.USUnits['group_frequency'] = 'hertz'
 weewx.units.MetricUnits['group_frequency'] = 'hertz'
 weewx.units.MetricWXUnits['group_frequency'] = 'hertz'
@@ -490,20 +476,7 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
             self.sensor_map['windGust10'] = 'wind_gust_10_corrected'
         if 'sensor_map' in stn_dict:
             self.sensor_map.update(stn_dict['sensor_map'])
-        if self._wind_validation_archive_enabled:
-            # Keep the corrected report and diagnostic bundle associated.
-            # StdArchive initializes its accumulator after driver loading.
-            if self.sensor_map['windGust10'] != 'wind_gust_10_corrected':
-                raise ValueError("wind validation archive requires the default windGust10 mapping")
-            if any(name in self.sensor_map for name in WIND_VALIDATION_ARCHIVE_GROUPS
-                   if name != 'windGust10'):
-                raise ValueError("wind validation archive observations are reserved")
-            accumulator = config_dict.setdefault('Accumulator', {})
-            for name in WIND_VALIDATION_ARCHIVE_GROUPS:
-                options = accumulator.setdefault(name, {})
-                if options.get('extractor', 'last') != 'last':
-                    raise ValueError("%s requires the last accumulator extractor" % name)
-                options['extractor'] = 'last'
+        DiagnosticController.configure_wind_archive(self, config_dict)
         loginf('sensor map is: %s' % self.sensor_map)
         self.stats = self._init_stats()
         self.last_rain_count = None
@@ -711,35 +684,7 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
                             if tr > 0 and tr < self.tr_count:
                                 # save pct_good for active transmitters (max=4)
                                 event.record[k] = self.stats['pct_good'][tr]
-        if self._wind_validation_archive_enabled:
-            # Derive age from the actual archived report, not live history:
-            # archive generation can occur after a newer LOOP packet arrives.
-            report_time = event.record.get('windGust10Timestamp')
-            if report_time is not None:
-                event.record['windGust10Age'] = max(
-                    0.0, event.record['dateTime'] - report_time)
-        # The archive record uses the configured WeeWX unit system. Ratios are
-        # unit-independent, but absolute thresholds are expressed in mph.
-        if self._gust_diagnostics is not None:
-            try:
-                record = event.record
-                gust = record.get('windGust')
-                avg = record.get('windSpeed')
-                if gust is not None:
-                    units = record['usUnits']
-                    speed_unit, _ = weewx.units.getStandardUnitType(units, 'windGust')
-                    gust_mph = weewx.units.convert((gust, speed_unit, 'group_speed'), 'mile_per_hour')[0]
-                    avg_mph = None
-                    if avg is not None:
-                        avg_unit, _ = weewx.units.getStandardUnitType(units, 'windSpeed')
-                        avg_mph = weewx.units.convert((avg, avg_unit, 'group_speed'), 'mile_per_hour')[0]
-                    self._gust_diagnostics.check(gust_mph, avg_mph,
-                        timestamp=time.time(),
-                        archive_timestamp=record.get('dateTime'),
-                        rx_check_percent=record.get('rxCheckPercent'),
-                        source='archive')
-            except Exception:
-                log.exception('Gust diagnostics archive capture failed')
+        DiagnosticController.observe_archive(self, event)
         self._reset_stats()  # save current stats in last stats
 
     def closePort(self):
@@ -795,11 +740,7 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
             try:
                 frame = self._radio.frames.get(timeout=1)
             except queue.Empty:
-                if self._gust_diagnostics is not None:
-                    try:
-                        self._gust_diagnostics.tick()
-                    except Exception:
-                        log.exception('Gust diagnostics idle flush failed')
+                DiagnosticController.idle(self)
                 continue
             packet = self._frame_to_packet(frame)
             if packet:
@@ -820,93 +761,8 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
         counts = list(frame.counts[:4]) + [0] * (4 - len(frame.counts[:4]))
         self._update_stats(*counts)
         data = self.parse_readings(frame.payload)
-        capture = getattr(self, '_wind_capture', None)
-        if capture is not None and (
-                'wind_speed' in data or 'wind_gust' in data):
-            try:
-                frame_time = getattr(frame, 'time', None)
-                if frame_time is None:
-                    frame_time = time.monotonic()
-                speed = data.get('wind_speed')
-                gust = data.get('wind_gust')
-                corrected = data.get('wind_gust_10_corrected')
-                capture.observe({
-                    'monotonic': float(frame_time),
-                    'timestamp_utc': time.time() - max(
-                        0.0, time.monotonic() - frame_time),
-                    'transmitter': int(frame.transmitter),
-                    'payload': bytes(frame.payload).hex(),
-                    'message_type': int(frame.payload[0] >> 4),
-                    'wind_speed_mph': (
-                        float(speed / MPH_TO_MPS)
-                        if speed is not None else None),
-                    'wind_speed_raw': data.get('wind_speed_raw'),
-                    'wind_speed_fraction': data.get('wind_speed_fraction'),
-                    'wind_direction': data.get('wind_dir'),
-                    'iss_gust_raw_mph': (
-                        float(gust / MPH_TO_MPS)
-                        if gust is not None else None),
-                    'iss_gust_corrected_mph': (
-                        float(corrected / MPH_TO_MPS)
-                        if corrected is not None else None),
-                    'frequency_offset_hz': float(frame.frequency_offset),
-                })
-            except Exception:
-                log.exception("Wind observation capture failed")
-        wind_archive = {}
-        receiver_peaks = []
-        if self._wind_history is not None:
-            try:
-                frame_time = getattr(frame, 'time', None)
-                if frame_time is None:
-                    frame_time = time.monotonic()
-                if 'wind_speed' in data:
-                    self._wind_history.observe_wind(
-                        data['wind_speed'] / MPH_TO_MPS, frame_time)
-                if 'wind_gust' in data:
-                    self._wind_history.observe_iss(
-                        data['wind_gust'] / MPH_TO_MPS, frame_time,
-                        corrected_mph=data['wind_gust_10_corrected'] / MPH_TO_MPS)
-                if self._wind_validation_archive_enabled and 'wind_speed' in data:
-                    wind_archive = self._wind_archive_observations(
-                        frame_time, 'wind_gust' in data)
-                if self._gust_diagnostics is not None and 'wind_speed' in data:
-                    receiver_peaks = self._wind_history.receiver_peak_observations(
-                        frame_time, 'wind_gust' in data)
-            except Exception:
-                log.exception('Wind validation history update failed')
-        if self._frame_diagnostics is not None:
-            try:
-                labels = self._frame_diagnostics.inspect(frame.payload, time.time(), data)
-                if labels:
-                    log.warning('RF frame diagnostic flags: %s payload=%s',
-                                ','.join(labels), frame.payload.hex())
-            except Exception:
-                log.exception('RF frame diagnostics failed')
-        if self._gust_diagnostics is not None:
-            try:
-                self._gust_diagnostics.observe(
-                    frame.payload, timestamp=time.time(),
-                    transmitter=frame.transmitter,
-                    frequency_offset=frame.frequency_offset,
-                    counts=list(frame.counts),
-                    observation_monotonic=getattr(frame, 'time', None))
-                if 'wind_speed' in data:
-                    origin = getattr(frame, 'time', None)
-                    if origin is None and self._wind_history is not None:
-                        origin = frame_time
-                    receiver_peaks.insert(0, (
-                        'instantaneous', origin,
-                        data['wind_speed'] / MPH_TO_MPS, None))
-                    self._gust_diagnostics.check_receiver_observations(
-                        receiver_peaks, timestamp=time.time())
-                if 'wind_gust' in data:
-                    self._gust_diagnostics.check(
-                        data['wind_gust'] / MPH_TO_MPS,
-                        timestamp=time.time(), source='type9',
-                        gust_index_raw=frame.payload[5] >> 4)
-            except Exception:
-                log.exception('Gust diagnostics frame capture failed')
+        wind_archive = DiagnosticController.observe_frame(
+            self, frame, data, MPH_TO_MPS)
         if not data:
             return None
         if self.frequency == 'EU' and frame.transmitter == self.transm_to_store:
@@ -917,30 +773,8 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
         return packet
 
     def _wind_archive_observations(self, frame_time, is_report):
-        """Build rolling observations and an atomic latest-report bundle.
-
-        Report timestamps estimate host RF reception time from the monotonic
-        frame clock and the current wall clock, not the transmitter clock.
-        All report fields are emitted together only on valid Type 9 reports.
-        """
-        summary = self._wind_history.snapshot(frame_time)
-        result = {
-            'windGust5Rx': summary['rxWindGust5'] * MPH_TO_MPS,
-            'windGust10Rx': summary['rxWindGust10'] * MPH_TO_MPS,
-            'windGust5RxSamples': summary['rxSampleCount5'],
-            'windGust10RxSamples': summary['rxSampleCount10'],
-            'windGust10RxSpan': summary['rxHistorySpanSeconds'],
-        }
-        if is_report:
-            report_time = time.time() - max(0.0, time.monotonic() - frame_time)
-            result.update({
-                'windGust10Raw': summary['issWindGust10'] * MPH_TO_MPS,
-                'windGust10RxAtIss': summary['rxWindGust10AtIss'] * MPH_TO_MPS,
-                'windGust10Timestamp': report_time,
-                'windGust10RxSamplesAtIss': summary['issRxSampleCount'],
-                'windGust10RxSpanAtIss': summary['issRxHistorySpanSeconds'],
-            })
-        return result
+        return DiagnosticController.wind_archive_observations(
+            self, frame_time, is_report, MPH_TO_MPS)
 
     def parse_readings(self, pkt):
         """Decode one eight-byte payload, without its receiver timestamp or CRC check.
