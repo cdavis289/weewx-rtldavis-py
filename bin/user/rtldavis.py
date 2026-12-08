@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# coding: latin-1
+# coding: utf-8
 #
 # This driver is a merge of modified versions of both
 # the weewx-sdr driver and the weewx_meteostick driver.
