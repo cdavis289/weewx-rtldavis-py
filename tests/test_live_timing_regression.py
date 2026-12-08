@@ -46,6 +46,10 @@ def test_live_timing_rejection_preserves_slot(
     assert rx._accept(prior, 1000.0, previous_channel,
                       previous_frequency) is not None
     assert not rx._syncing
+    assert rx.locked
+    # The captures were taken after acquisition probation completed.
+    # Normalize only that state; this is not a full historical replay.
+    rx._probation = None
     assert rx.channel == channel
     expected = 1000.0 + receiver.transmitter_period(tx)
 
@@ -55,6 +59,7 @@ def test_live_timing_rejection_preserves_slot(
             rx.channel, rx.frequency, rx.offset, dict(rx.learned),
             tuple(rx.counts), tuple(rx._missed), dict(rx._accepted),
             dict(rx._last_accepted_payload), rx.locked, rx._syncing,
+            rx._probation,
         )
 
     before = state()
@@ -74,5 +79,7 @@ def test_live_timing_rejection_preserves_slot(
     assert rx.counts[0] == before[7][0] + 1
     assert rx.channel == next_channel
     assert not rx._syncing
+    assert rx.locked
+    assert rx._probation is None
     assert tx not in rx._timing_pending
     assert rx.diagnostic_counts["timing_rejection_recovered"] == recovered_before + 1
