@@ -18,6 +18,8 @@ class RtldavisInstaller(ExtensionInstaller):
             files=[('bin/user', ['bin/user/rtldavis.py',
                                  'bin/user/rtldavis_receiver.py',
                                  'bin/user/rtldavis_dsp.py',
+                                 'bin/user/rtldavis_driver_support.py',
+                                 'bin/user/rtldavis_variant.py',
                                  'bin/user/rtldavis_gust_diagnostics.py',
                                  'bin/user/rtldavis_frame_diagnostics.py',
                                  'bin/user/rtldavis_receiver_diagnostics.py',

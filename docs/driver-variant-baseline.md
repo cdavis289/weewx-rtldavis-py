@@ -109,3 +109,18 @@ mapping. The full package still registers all experimental unit groups at
 import time for compatibility; variant-aware loading is the next step.
 The controller still uses driver-owned state and returns only explicit
 experimental archive additions to the core packet path.
+
+## Package variants
+
+Build with `python tools/package.py --variant standard`, `--variant diagnostics`,
+or `--variant all`. The no-argument command and legacy unsuffixed ZIP remain
+full diagnostic builds for compatibility. All archives use the same extension
+identity and driver version. Standard contains only five shared modules; the
+full package adds six research modules. A generated package identity selects
+the controller explicitly, so leftover research files cannot activate the
+standard driver. Use a clean install or uninstall the previous extension
+before changing variants; preserve configuration, databases and evidence and
+review enabled research options before installing standard. Standard supports
+basic RF summaries and opt-in corrected Type 9 gust but rejects enabled
+research options. Existing full diagnostic configurations continue working.
+Docker image import manifests and variant selection are deferred to PR 7.

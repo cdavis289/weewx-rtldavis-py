@@ -7,25 +7,13 @@ import sys
 import tempfile
 import zipfile
 
-from package import build
+from package import build, modules_for, VARIANTS
 
 
-EXPECTED_MODULES = {
-    "rtldavis.py",
-    "rtldavis_receiver.py",
-    "rtldavis_dsp.py",
-    "rtldavis_gust_diagnostics.py",
-    "rtldavis_frame_diagnostics.py",
-    "rtldavis_receiver_diagnostics.py",
-    "rtldavis_diagnostic_storage.py",
-    "rtldavis_diagnostic_controller.py",
-    "rtldavis_wind_validation.py",
-}
-
-
-def validate():
+def validate(variant='legacy'):
     """Check archive contents, installer manifest and isolated imports."""
-    package = build()
+    package = build(variant)
+    expected_modules = modules_for(variant)
     root_name = package.stem
 
     with tempfile.TemporaryDirectory() as directory:
@@ -44,9 +32,9 @@ def validate():
                 and name.endswith(".py")
             }
 
-            assert modules == EXPECTED_MODULES, (
-                f"Missing: {EXPECTED_MODULES - modules}; "
-                f"Unexpected: {modules - EXPECTED_MODULES}"
+            assert modules == expected_modules, (
+                f"Missing: {expected_modules - modules}; "
+                f"Unexpected: {modules - expected_modules}"
             )
 
             assert not any(
@@ -76,7 +64,7 @@ def validate():
 
         expected_manifest = [
             ("bin/user", sorted(
-                f"bin/user/{name}" for name in EXPECTED_MODULES
+                f"bin/user/{name}" for name in expected_modules
             ))
         ]
 
@@ -97,7 +85,7 @@ import sys
 root = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(root / "bin"))
 
-for name in sys.argv[2:]:
+for name in sys.argv[2:-1]:
     module = importlib.import_module("user." + name)
     location = Path(module.__file__).resolve()
     assert location.parent == root / "bin/user", location
@@ -107,12 +95,42 @@ sys.path.insert(0, str(root))
 installer = importlib.import_module("install")
 installer.loader()
 print("Installer loaded successfully")
+
+from user import rtldavis as driver
+from user import rtldavis_receiver as receiver
+expected = sys.argv[-1]
+assert driver.DRIVER_VARIANT == expected
+receiver.Radio.start = lambda self: None
+station = driver.RtldavisDriver(None, {"Rtldavis": {
+    "diagnostic_summary_enabled": True,
+    "wind_gust10_enabled": True,
+}})
+rx = station._radio.receiver
+rx.start(0.0)
+assert rx.timing_tolerance == 0.100
+assert (rx._demodulator.diagnostic_counts is None) == (expected == "standard")
+if expected == "standard":
+    assert "windGust10" in station.sensor_map
+    assert "user.rtldavis_diagnostic_controller" not in sys.modules
+    for option in ("receiver_diagnostics_enabled", "phase_c_diagnostics_enabled",
+                   "wind_validation_archive_enabled", "wind_validation_enabled",
+                   "wind_capture_enabled", "wind_hybrid_shadow_enabled",
+                   "gust_diagnostics_enabled", "frame_diagnostics_enabled",
+                   "detailed_rf_diagnostics_enabled"):
+        try:
+            driver.RtldavisDriver(None, {"Rtldavis": {option: True}})
+        except ValueError as exc:
+            assert "diagnostics variant" in str(exc), str(exc)
+        else:
+            raise AssertionError("Unsupported option accepted: " + option)
+print("Variant configuration verified:", expected)
 """
 
         subprocess.run(
             [
                 sys.executable, "-I", "-c", code, str(root),
-                *sorted(Path(name).stem for name in EXPECTED_MODULES),
+                *sorted(Path(name).stem for name in expected_modules),
+                'standard' if variant == 'standard' else 'diagnostics',
             ],
             cwd=destination,
             check=True,
@@ -122,4 +140,5 @@ print("Installer loaded successfully")
 
 
 if __name__ == "__main__":
-    validate()
+    for variant in VARIANTS:
+        validate(variant)
