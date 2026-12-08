@@ -26,3 +26,5 @@ jobs:
         run: python tools/package.py --variant all
       - name: Validate packaged extension
         run: python tools/validate_package.py
+      - name: Compare packaged driver behavior
+        run: python tools/check_package_equivalence.py
