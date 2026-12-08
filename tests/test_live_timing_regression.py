@@ -9,6 +9,7 @@ from user import rtldavis_dsp as dsp
 from user import rtldavis_receiver as receiver
 
 
+@pytest.mark.parametrize("detailed", [False, True])
 @pytest.mark.parametrize(
     "previous,previous_channel,previous_frequency,previous_error,"
     "channel,frequency,bad,bad_error,early_ms,good,good_error,recovery_ms,"
@@ -31,11 +32,13 @@ from user import rtldavis_receiver as receiver
 def test_live_timing_rejection_preserves_slot(
     previous, previous_channel, previous_frequency, previous_error,
     channel, frequency, bad, bad_error, early_ms, good, good_error,
-    recovery_ms, next_channel,
+    recovery_ms, next_channel, detailed,
 ):
     tx = 7
-    rx = receiver.Receiver("US", [tx], timing_tolerance=0.100)
+    rx = receiver.Receiver("US", [tx], timing_tolerance=0.100,
+                           detailed_diagnostics=detailed)
     rx.start(0.0)
+    assert (rx._demodulator.diagnostic_counts is not None) == detailed
 
     def candidate(payload, error):
         payload = bytes.fromhex(payload)
@@ -83,3 +86,13 @@ def test_live_timing_rejection_preserves_slot(
     assert rx._probation is None
     assert tx not in rx._timing_pending
     assert rx.diagnostic_counts["timing_rejection_recovered"] == recovered_before + 1
+
+    timing_keys = [key for key in rx.diagnostic_counts
+                   if key.startswith(("timing_accepted_le_",
+                                      "timing_rejected_le_",
+                                      "timing_shadow_over_"))]
+    assert bool(timing_keys) == detailed
+    if detailed:
+        assert sum(rx.diagnostic_counts[key] for key in timing_keys
+                   if key.startswith("timing_rejected_le_")) == 1
+        assert rx.diagnostic_counts["timing_accepted_le_25_ms"] == 1

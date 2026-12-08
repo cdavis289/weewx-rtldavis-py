@@ -169,7 +169,9 @@ class Receiver:
             starts there. Default is 0.
     """
 
-    def __init__(self, band, transmitters, ppm=0.0, timing_tolerance=0.100):
+    def __init__(self, band, transmitters, ppm=0.0, timing_tolerance=0.100,
+                 *, detailed_diagnostics=True):
+        self.detailed_diagnostics = detailed_diagnostics
         self.timing_tolerance = float(timing_tolerance)
         if not math.isfinite(self.timing_tolerance) or not 0 < self.timing_tolerance < 0.5:
             raise ValueError('timing_tolerance must be finite and between 0 and 0.5 seconds')
@@ -203,11 +205,12 @@ class Receiver:
                                   'timing_rejection_missed': 0,
                                   'timing_rejection_unresolved': 0,
                                   'accepted': 0}
-        for disposition in ('accepted', 'rejected'):
-            for bucket in ('25', '50', '100', '150', '250', '300', 'over300'):
-                self.diagnostic_counts[f'timing_{disposition}_le_{bucket}_ms'] = 0
-        for threshold in (50, 100, 150, 300):
-            self.diagnostic_counts[f'timing_shadow_over_{threshold}_ms'] = 0
+        if self.detailed_diagnostics:
+            for disposition in ('accepted', 'rejected'):
+                for bucket in ('25', '50', '100', '150', '250', '300', 'over300'):
+                    self.diagnostic_counts[f'timing_{disposition}_le_{bucket}_ms'] = 0
+            for threshold in (50, 100, 150, 300):
+                self.diagnostic_counts[f'timing_shadow_over_{threshold}_ms'] = 0
         self._last_accepted_payload = {}
         self.receiver_diagnostics = None
         self._receiver_expected_visit = None
@@ -228,7 +231,9 @@ class Receiver:
             now (float): Time of the first sample.
         """
         dsp = importlib.import_module('user.rtldavis_dsp')
-        self._demodulator = dsp.Demodulator()
+        self._demodulator = dsp.Demodulator(
+            diagnostic_counts_enabled=(self.detailed_diagnostics
+                                       or self.receiver_diagnostics is not None))
         self._accepted = {}
         self._empty_periods = 0
         self._tunings = []
@@ -253,10 +258,14 @@ class Receiver:
             self._tunings.append((self._demodulator.sample_count, self.channel, self.frequency))
             del self._tunings[:-8]
         diagnostics = self.receiver_diagnostics
-        if diagnostics is not None:
-            before_crc = dict(self._demodulator.diagnostic_counts)
+        # Captures configured before start have CRC accounting enabled.
+        # A recorder attached later must not crash an uninstrumented stream.
+        crc_counts = (self._demodulator.diagnostic_counts
+                      if diagnostics is not None else None)
+        if crc_counts is not None:
+            before_crc = dict(crc_counts)
         candidates = self._demodulator.feed(raw, self.shifts)
-        if diagnostics is not None:
+        if diagnostics is not None and crc_counts is not None:
             after_crc = self._demodulator.diagnostic_counts
             diagnostics.observe(
                 "demod_candidates", timestamp=end_time,
@@ -320,7 +329,8 @@ class Receiver:
                 expected = last + transmitter_period(transmitter)
                 delta = now - expected
                 rejected = abs(delta) > self.timing_tolerance + 1e-9
-                self._record_timing(delta, rejected)
+                if self.detailed_diagnostics:
+                    self._record_timing(delta, rejected)
                 if rejected:
                     reason = ('timing_early_suppressed' if delta < 0
                               else 'timing_late_suppressed')
@@ -353,9 +363,14 @@ class Receiver:
                         transmitter + 1, delta * 1000,
                         candidate.frequency_error, candidate.payload.hex())
                     return None
-                self._resolve_timing(transmitter, 'recovered', now,
-                                     payload_hex=candidate.payload.hex(),
-                                     timing_error_ms=round(delta * 1000, 3))
+                if transmitter in self._timing_pending:
+                    if self.receiver_diagnostics is not None:
+                        self._resolve_timing(
+                            transmitter, 'recovered', now,
+                            payload_hex=candidate.payload.hex(),
+                            timing_error_ms=round(delta * 1000, 3))
+                    else:
+                        self._resolve_timing(transmitter, 'recovered', now)
         self._accepted[transmitter] = now
         self._last_accepted_payload[transmitter] = candidate.payload
         # Another station's transmitter may be off by a different amount, and

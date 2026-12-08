@@ -200,7 +200,8 @@ def test_replay_returns_a_frame_at_the_end_of_a_recording(tmp_path):
     assert [candidate.payload for candidate in receiver.replay(str(recording))] == [data]
 
 
-def test_demodulator_rejects_corrupt_frame():
+@pytest.mark.parametrize('detailed', [False, True])
+def test_demodulator_rejects_corrupt_frame(detailed):
     good = payload(0, 7)
     bad = bytearray(good)
     bad[3] ^= 1
@@ -210,8 +211,9 @@ def test_demodulator_rejects_corrupt_frame():
         raw = numpy.empty(2 * len(phase), dtype=numpy.uint8)
         raw[0::2] = numpy.round(127.4 + 60 * numpy.cos(phase))
         raw[1::2] = numpy.round(127.4 + 60 * numpy.sin(phase))
-        demodulator = dsp.Demodulator()
+        demodulator = dsp.Demodulator(diagnostic_counts_enabled=detailed)
         found = demodulator.feed(raw.tobytes()) + demodulator.flush()
+        assert (demodulator.diagnostic_counts is not None) == detailed
         assert [candidate.payload for candidate in found] == expected
     # Symbols all on one side of the threshold decode to zero bytes, whose CRC is 0.
     assert dsp._decode(numpy.ones(dsp.FRAME_SYMBOLS), [0.0]) is None

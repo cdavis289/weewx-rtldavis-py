@@ -548,7 +548,8 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
 
         receiver = user.rtldavis_receiver.Receiver(
             self.frequency, [i for i in range(8) if self.transmitters & (1 << i)], self.ppm,
-            timing_tolerance=stn_dict.get('timing_tolerance', 0.100))
+            timing_tolerance=stn_dict.get('timing_tolerance', 0.100),
+            detailed_diagnostics=DiagnosticController.detailed_rf_enabled(stn_dict))
         loginf('timing_tolerance %.3f seconds' % receiver.timing_tolerance)
         self._radio = user.rtldavis_receiver.Radio(receiver, self.device, self.gain)
         DiagnosticController.configure_receiver(self, stn_dict, receiver)

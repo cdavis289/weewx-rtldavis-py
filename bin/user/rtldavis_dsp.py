@@ -122,16 +122,18 @@ class Demodulator:
     block after it ends, once no further decode of it can follow.
     """
 
-    def __init__(self):
+    def __init__(self, *, diagnostic_counts_enabled=True):
         self.sample_count = 0
         # Every burst starting before this sample index has been returned.
         self.settled = 0
         self._branches = {}
         self._pending = []
         # Threshold attempts, not unique over-the-air packets.
-        self.diagnostic_counts = {'crc_failed_attempts': 0,
-                                  'crc_valid_attempts': 0,
-                                  'zero_payload_attempts': 0}
+        self.diagnostic_counts = (
+            {'crc_failed_attempts': 0, 'crc_valid_attempts': 0,
+             'zero_payload_attempts': 0}
+            if diagnostic_counts_enabled else None
+        )
 
     def feed(self, raw, shifts=(0,)):
         """Demodulate one block and return the bursts completed before it.
