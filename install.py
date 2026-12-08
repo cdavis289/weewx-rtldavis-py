@@ -22,5 +22,6 @@ class RtldavisInstaller(ExtensionInstaller):
                                  'bin/user/rtldavis_frame_diagnostics.py',
                                  'bin/user/rtldavis_receiver_diagnostics.py',
                                  'bin/user/rtldavis_diagnostic_storage.py',
+                                 'bin/user/rtldavis_diagnostic_controller.py',
                                  'bin/user/rtldavis_wind_validation.py'])]
         )
