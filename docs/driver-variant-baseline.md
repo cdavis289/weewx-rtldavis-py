@@ -124,3 +124,17 @@ review enabled research options before installing standard. Standard supports
 basic RF summaries and opt-in corrected Type 9 gust but rejects enabled
 research options. Existing full diagnostic configurations continue working.
 Docker image import manifests and variant selection are deferred to PR 7.
+
+## Package behavioral equivalence gate
+
+Run `python tools/check_package_equivalence.py` after installing the test
+requirements. The gate compares the standard archive against both full
+archive filenames with basic and research accounting enabled as appropriate.
+Each probe runs in a separate isolated interpreter against extracted modules.
+It checks capture-derived timing rejection and recovery, normal weather LOOP
+packets (with and without corrected Type 9 gust), rain counter rejection,
+archive reception percentages, and synthetic valid/corrupt IQ decoding.
+Detailed-only counters and experimental archive additions are not part of the
+normal-weather contract. Research archive output is covered separately by the
+existing wind tests. This gate does not establish live RF equivalence or
+measure runtime overhead. CI runs it across the supported matrix.
