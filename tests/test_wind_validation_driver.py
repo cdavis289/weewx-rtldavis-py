@@ -318,3 +318,30 @@ def test_rolling_gust_diagnostics_preserve_packets(monkeypatch, tmp_path):
     assert set(document['metadata']['receiver_sources']) == {
         'instantaneous', 'windGust5Rx', 'windGust10Rx'}
     assert driver._gust_diagnostics.duplicate_receiver_triggers >= 2
+
+
+
+def test_corrected_gust_without_research_observers(monkeypatch):
+    driver = make_driver(monkeypatch, archive_gust=True)
+    assert driver._wind_history is None
+    assert driver._wind_capture is None
+    assert driver._gust_diagnostics is None
+    packet = driver._frame_to_packet(make_frame(9, 3, 100, gust=11))
+    assert packet["windGust"] == pytest.approx(11 * rtl.MPH_TO_MPS)
+    assert packet["windGust10"] == pytest.approx(
+        round(rtl.calc_wind_speed_ec(11, 128)) * rtl.MPH_TO_MPS)
+    assert set(packet) & set(rtl.WIND_VALIDATION_ARCHIVE_GROUPS) == {"windGust10"}
+
+
+def test_shadow_and_history_do_not_modify_normal_packets(monkeypatch):
+    plain = make_driver(monkeypatch, archive_gust=True)
+    research = rtl.RtldavisDriver(None, {"Rtldavis": {
+        "wind_gust10_enabled": True,
+        "wind_hybrid_shadow_enabled": True,
+    }})
+    assert research._wind_history is not None
+    for frame in (make_frame(8, 7, 100),
+                  make_frame(9, 3, 103, gust=11),
+                  make_frame(8, 5, 106)):
+        assert research._frame_to_packet(frame) == plain._frame_to_packet(frame)
+    assert research._wind_history.snapshot(106)["rxSampleCount10"] == 3
