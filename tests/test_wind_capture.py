@@ -323,7 +323,11 @@ def test_capture_failure_preserves_weather_output(
     assert capture.close()
     driver._wind_capture = capture
 
+    from user import rtldavis as rtl
+
     frame = make_frame(9, 7, monotonic(), gust=30)
+    monkeypatch.setattr(rtl.time, 'time', lambda: 1700000200.25)
+    monkeypatch.setattr(rtl.time, 'monotonic', lambda: frame.time + 0.25)
 
     assert driver._frame_to_packet(frame) == \
         baseline._frame_to_packet(frame)

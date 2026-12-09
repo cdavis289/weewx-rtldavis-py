@@ -139,7 +139,7 @@ class StandardController:
         pass
 
     @staticmethod
-    def observe_frame(self, frame, data, mph_to_mps):
+    def observe_frame(self, frame, data, mph_to_mps, frame_time, reception_timestamp):
         return {}
 
     @staticmethod
@@ -163,5 +163,5 @@ class StandardController:
         pass
 
     @staticmethod
-    def wind_archive_observations(self, frame_time, is_report, mph_to_mps):
+    def wind_archive_observations(self, frame_time, is_report, mph_to_mps, reception_timestamp):
         return {}
