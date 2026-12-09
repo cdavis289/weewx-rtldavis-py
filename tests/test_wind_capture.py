@@ -131,8 +131,15 @@ def test_capture_preserves_driver_packet(monkeypatch, tmp_path):
     try:
         frame = make_frame(9, 7, monotonic(), gust=30)
 
-        expected = baseline._frame_to_packet(frame)
-        actual = driver._frame_to_packet(frame)
+        from user import rtldavis as rtl
+
+        # Freeze the driver's clock projection only during packet comparison.
+        # Restore real clocks before waiting for the asynchronous writer.
+        with monkeypatch.context() as clock:
+            clock.setattr(rtl.time, 'time', lambda: 1700000200.25)
+            clock.setattr(rtl.time, 'monotonic', lambda: frame.time + 0.25)
+            expected = baseline._frame_to_packet(frame)
+            actual = driver._frame_to_packet(frame)
 
         assert actual == expected
 
@@ -147,7 +154,7 @@ def test_capture_preserves_driver_packet(monkeypatch, tmp_path):
     assert observation["iss_gust_raw_mph"] == 30
     assert observation["wind_speed_mph"] is not None
     assert observation["payload"] == frame.payload.hex()
-    assert observation["timestamp_utc"] > 0
+    assert observation["timestamp_utc"] == actual["dateTime"] == 1700000200.0
 
 
 def test_storage_limit_overrides_shutdown(tmp_path):
