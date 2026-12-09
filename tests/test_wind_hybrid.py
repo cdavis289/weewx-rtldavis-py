@@ -189,8 +189,11 @@ def test_shadow_mode_preserves_weather_output(
     timestamp = monotonic()
     frame = make_frame(9, 7, timestamp, gust=30)
 
-    expected = baseline._frame_to_packet(frame)
-    actual = shadow._frame_to_packet(frame)
+    with monkeypatch.context() as clock:
+        clock.setattr(rtl.time, 'time', lambda: 1700000200.25)
+        clock.setattr(rtl.time, 'monotonic', lambda: timestamp + 0.25)
+        expected = baseline._frame_to_packet(frame)
+        actual = shadow._frame_to_packet(frame)
 
     assert actual == expected
     assert "windGust10" not in actual

@@ -86,6 +86,8 @@ def test_separate_anemometer_channel(monkeypatch):
 
 
 def test_disabled_and_enabled_packets_match(monkeypatch):
+    monkeypatch.setattr(rtl.time, 'time', lambda: 1700000200.25)
+    monkeypatch.setattr(rtl.time, 'monotonic', lambda: 200.25)
     disabled = make_driver(monkeypatch)
     enabled = make_driver(monkeypatch, enabled=True)
 
@@ -295,6 +297,8 @@ def test_archive_diagnostics_reject_conflicting_accumulator(monkeypatch):
 
 
 def test_rolling_gust_diagnostics_preserve_packets(monkeypatch, tmp_path):
+    monkeypatch.setattr(rtl.time, 'time', lambda: 1700000200.25)
+    monkeypatch.setattr(rtl.time, 'monotonic', lambda: 200.25)
     import json
 
     monkeypatch.setattr(rtldavis_receiver.Radio, 'start', lambda self: None)
@@ -334,6 +338,8 @@ def test_corrected_gust_without_research_observers(monkeypatch):
 
 
 def test_shadow_and_history_do_not_modify_normal_packets(monkeypatch):
+    monkeypatch.setattr(rtl.time, 'time', lambda: 1700000200.25)
+    monkeypatch.setattr(rtl.time, 'monotonic', lambda: 200.25)
     plain = make_driver(monkeypatch, archive_gust=True)
     research = rtl.RtldavisDriver(None, {"Rtldavis": {
         "wind_gust10_enabled": True,

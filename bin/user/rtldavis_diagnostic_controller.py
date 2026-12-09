@@ -314,8 +314,10 @@ class DiagnosticController(StandardController):
             # archive generation can occur after a newer LOOP packet arrives.
             report_time = event.record.get('windGust10Timestamp')
             if report_time is not None:
-                event.record['windGust10Age'] = max(
-                    0.0, event.record['dateTime'] - report_time)
+                age = event.record['dateTime'] - report_time
+                event.record['windGust10Age'] = age
+                if age < 0:
+                    log.warning('Wind archive report timestamp exceeds archive end: age=%s s', age)
         # The archive record uses the configured WeeWX unit system. Ratios are
         # unit-independent, but absolute thresholds are expressed in mph.
         if self._gust_diagnostics is not None:
@@ -348,22 +350,18 @@ class DiagnosticController(StandardController):
                 log.exception('Gust diagnostics idle flush failed')
 
     @staticmethod
-    def observe_frame(self, frame, data, mph_to_mps):
+    def observe_frame(self, frame, data, mph_to_mps, frame_time, reception_timestamp):
         """Observe decoded readings and return only optional archive additions."""
         capture = getattr(self, '_wind_capture', None)
         if capture is not None and (
                 'wind_speed' in data or 'wind_gust' in data):
             try:
-                frame_time = getattr(frame, 'time', None)
-                if frame_time is None:
-                    frame_time = time.monotonic()
                 speed = data.get('wind_speed')
                 gust = data.get('wind_gust')
                 corrected = data.get('wind_gust_10_corrected')
                 capture.observe({
                     'monotonic': float(frame_time),
-                    'timestamp_utc': time.time() - max(
-                        0.0, time.monotonic() - frame_time),
+                    'timestamp_utc': reception_timestamp,
                     'transmitter': int(frame.transmitter),
                     'payload': bytes(frame.payload).hex(),
                     'message_type': int(frame.payload[0] >> 4),
@@ -387,9 +385,6 @@ class DiagnosticController(StandardController):
         receiver_peaks = []
         if self._wind_history is not None:
             try:
-                frame_time = getattr(frame, 'time', None)
-                if frame_time is None:
-                    frame_time = time.monotonic()
                 if 'wind_speed' in data:
                     self._wind_history.observe_wind(
                         data['wind_speed'] / mph_to_mps, frame_time)
@@ -399,7 +394,7 @@ class DiagnosticController(StandardController):
                         corrected_mph=data['wind_gust_10_corrected'] / mph_to_mps)
                 if self._wind_validation_archive_enabled and 'wind_speed' in data:
                     wind_archive = self._wind_archive_observations(
-                        frame_time, 'wind_gust' in data)
+                        frame_time, 'wind_gust' in data, reception_timestamp)
                 if self._gust_diagnostics is not None and 'wind_speed' in data:
                     receiver_peaks = self._wind_history.receiver_peak_observations(
                         frame_time, 'wind_gust' in data)
@@ -440,7 +435,7 @@ class DiagnosticController(StandardController):
         return wind_archive
 
     @staticmethod
-    def wind_archive_observations(self, frame_time, is_report, mph_to_mps):
+    def wind_archive_observations(self, frame_time, is_report, mph_to_mps, reception_timestamp):
         """Build rolling observations and an atomic latest-report bundle.
 
         Report timestamps estimate host RF reception time from the monotonic
@@ -456,11 +451,10 @@ class DiagnosticController(StandardController):
             'windGust10RxSpan': summary['rxHistorySpanSeconds'],
         }
         if is_report:
-            report_time = time.time() - max(0.0, time.monotonic() - frame_time)
             result.update({
                 'windGust10Raw': summary['issWindGust10'] * mph_to_mps,
                 'windGust10RxAtIss': summary['rxWindGust10AtIss'] * mph_to_mps,
-                'windGust10Timestamp': report_time,
+                'windGust10Timestamp': reception_timestamp,
                 'windGust10RxSamplesAtIss': summary['issRxSampleCount'],
                 'windGust10RxSpanAtIss': summary['issRxHistorySpanSeconds'],
             })

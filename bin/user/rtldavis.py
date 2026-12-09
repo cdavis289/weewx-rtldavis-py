@@ -570,11 +570,12 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
             mask = mask << 1
         return transmitters, trIdCount
 
-    def _data_to_packet(self, data):
+    def _data_to_packet(self, data, reception_timestamp=None):
         """Map decoded observations and derive rain without accepting counter jumps.
 
         Args:
             data (dict): Raw observations from one accepted transmission.
+            reception_timestamp (float|None): Estimated UTC reception time.
 
         Returns:
             dict: WeeWX LOOP packet. Rain is None for an ambiguous counter change.
@@ -601,7 +602,8 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
                 packet['rain'] = None
                 self._rain_candidate = current
                 logdbg("rejecting implausible rain counter transition to %d" % current)
-        packet['dateTime'] = int(time.time() + 0.5)
+        packet['dateTime'] = (time.time() if reception_timestamp is None
+                              else reception_timestamp)
         packet['usUnits'] = weewx.METRICWX
         return packet
 
@@ -767,23 +769,30 @@ class RtldavisDriver(weewx.drivers.AbstractDevice, weewx.engine.StdService):
             frequency offset on the frame's channel. None for a frame without
             observations.
         """
+        # Use one wall-clock projection of the monotonic RF reception time.
+        # Fractional LOOP times preserve archive membership at integer boundaries.
+        now_monotonic = time.monotonic()
+        frame_time = getattr(frame, 'time', None)
+        if frame_time is None:
+            frame_time = now_monotonic
+        reception_timestamp = time.time() - max(0.0, now_monotonic - frame_time)
         counts = list(frame.counts[:4]) + [0] * (4 - len(frame.counts[:4]))
         self._update_stats(*counts)
         data = self.parse_readings(frame.payload)
         wind_archive = DiagnosticController.observe_frame(
-            self, frame, data, MPH_TO_MPS)
+            self, frame, data, MPH_TO_MPS, frame_time, reception_timestamp)
         if not data:
             return None
         if self.frequency == 'EU' and frame.transmitter == self.transm_to_store:
             # Mapped like the observations, to the legacy fields by default.
             data['freqError%d' % frame.channel] = int(round(frame.frequency_offset))
-        packet = self._data_to_packet(data)
+        packet = self._data_to_packet(data, reception_timestamp)
         packet.update(wind_archive)
         return packet
 
-    def _wind_archive_observations(self, frame_time, is_report):
+    def _wind_archive_observations(self, frame_time, is_report, reception_timestamp):
         return DiagnosticController.wind_archive_observations(
-            self, frame_time, is_report, MPH_TO_MPS)
+            self, frame_time, is_report, MPH_TO_MPS, reception_timestamp)
 
     def parse_readings(self, pkt):
         """Decode one eight-byte payload, without its receiver timestamp or CRC check.
