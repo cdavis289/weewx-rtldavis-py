@@ -578,7 +578,7 @@ class IndexedGustShadow:
             while history and history[0][0] < timestamp - 7200:
                 history.popleft()
 
-    def archive(self, end, interval):
+    def archive(self, end, interval, report_observer=None):
         """Compare only observations available by the archive cutoff."""
         if (not isfinite(end) or not isfinite(interval)
                 or not 0 < interval <= 3600):
@@ -604,17 +604,29 @@ class IndexedGustShadow:
                 continue
             if (type(index) is not int or not 0 <= index <= 9
                     or not isfinite(gust) or not 0 <= gust < 255):
-                counts["invalid"] += 1
-                continue
-            upper = timestamp - index * 60
-            lower = upper - 60
-            if upper <= start:
-                counts["historical"] += 1
-            elif lower < start or upper > end:
-                counts["ambiguous"] += 1
+                classification = "invalid"
+                lower = upper = None
             else:
-                counts["eligible"] += 1
-                eligible.append(gust)
+                upper = timestamp - index * 60
+                lower = upper - 60
+                if upper <= start:
+                    classification = "historical"
+                elif lower < start or upper > end:
+                    classification = "ambiguous"
+                else:
+                    classification = "eligible"
+                    eligible.append(gust)
+            counts[classification] += 1
+            if report_observer is not None:
+                try:
+                    report_observer(dict(
+                        archive_end=end, interval_seconds=interval,
+                        timestamp_utc=timestamp, gust_mph=gust, index=index,
+                        occurrence_lower_utc=lower, occurrence_upper_utc=upper,
+                        classification=classification))
+                except Exception:
+                    logging.getLogger(__name__).exception(
+                        "Indexed gust report observer failed")
         iss = max(eligible, default=None)
         selected = receiver
         if receiver is not None and iss is not None:

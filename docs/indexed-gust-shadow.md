@@ -31,3 +31,21 @@ wind validation module. Standard and diagnostics packages continue to
 be generated from the same source tree using tools/package.py. Package
 validation rejects the research option for standard, and the existing
 behavioral equivalence probe exercises the enabled diagnostic observer.
+
+
+## Continuous Type 9 evidence
+
+Enable `wind_type9_log_enabled = True` in the diagnostics variant.
+Default false; standard rejects it. The option emits one INFO
+`Wind Type 9 report` per decoded wind-channel Type 9 frame (including
+the suppressed zero/zero sentinel), with reception UTC and monotonic
+timestamps, raw payload, transmitter, raw gust/index and decoded wind
+speed. The shadow_input_present flag describes inputs, not proof that
+history retained the report. With the indexed shadow also enabled,
+`Wind indexed gust report` logs each report's actual archive classification
+and inferred occurrence bounds, joined by fractional reception timestamp.
+The existing archive summary and algorithm are unchanged. No new
+persistent buffers or files are allocated; Docker log rotation must be
+sized to retain the experiment. Logging is on the WeeWX loop thread,
+not the radio thread. The logs are observational, not independent
+proof of gust occurrence or unique physical peak identity.

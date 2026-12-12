@@ -42,6 +42,7 @@ def main():
             config.update(wind_validation_enabled=True,
                           wind_hybrid_shadow_enabled=True,
                           wind_indexed_gust_shadow_enabled=True,
+                          wind_type9_log_enabled=True,
                           frame_diagnostics_enabled=True)
         result = driver.RtldavisDriver(None, {"Rtldavis": config})
         rx = result._radio.receiver
