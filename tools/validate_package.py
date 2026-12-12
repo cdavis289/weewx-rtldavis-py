@@ -115,6 +115,8 @@ if expected == "standard":
     for option in ("receiver_diagnostics_enabled", "phase_c_diagnostics_enabled",
                    "wind_validation_archive_enabled", "wind_validation_enabled",
                    "wind_capture_enabled", "wind_hybrid_shadow_enabled",
+                   "wind_indexed_gust_shadow_enabled",
+                   "wind_type9_log_enabled",
                    "gust_diagnostics_enabled", "frame_diagnostics_enabled",
                    "detailed_rf_diagnostics_enabled"):
         try:

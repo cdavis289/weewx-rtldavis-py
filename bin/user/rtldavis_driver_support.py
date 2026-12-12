@@ -40,6 +40,8 @@ class StandardController:
                 "frame_diagnostics_enabled", "gust_diagnostics_enabled",
                 "wind_validation_enabled", "wind_validation_archive_enabled",
                 "wind_capture_enabled", "wind_hybrid_shadow_enabled",
+                "wind_indexed_gust_shadow_enabled",
+                "wind_type9_log_enabled",
                 "detailed_rf_diagnostics_enabled",
             ) if tobool(config.get(name, False))
         ]

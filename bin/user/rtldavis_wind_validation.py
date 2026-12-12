@@ -540,3 +540,101 @@ def select_hybrid_gust(snapshot):
         })
 
     return result
+
+
+class IndexedGustShadow:
+    """Bounded experimental archive attribution in mph and UTC seconds."""
+
+    def __init__(self):
+        self.samples = deque(maxlen=8192)
+        self.reports = deque(maxlen=8192)
+        self.last_timestamp = None
+        self.last_monotonic = None
+        self.last_archive = None
+        self.coverage_start = None
+
+    def observe(self, timestamp, monotonic_timestamp, speed=None,
+                gust=None, index=None):
+        """Store a decoded arrival and reset history on clock steps."""
+        if not isfinite(timestamp) or not isfinite(monotonic_timestamp):
+            return
+        if self.last_timestamp is not None and (
+                timestamp < self.last_timestamp
+                or monotonic_timestamp < self.last_monotonic
+                or abs((timestamp - self.last_timestamp)
+                       - (monotonic_timestamp - self.last_monotonic)) > 1):
+            self.samples.clear()
+            self.reports.clear()
+            self.coverage_start = None
+        self.last_timestamp = timestamp
+        self.last_monotonic = monotonic_timestamp
+        if self.coverage_start is None:
+            self.coverage_start = timestamp
+        if speed is not None and isfinite(speed) and speed >= 0:
+            self.samples.append((timestamp, speed))
+        if gust is not None:
+            self.reports.append((timestamp, gust, index))
+        for history in (self.samples, self.reports):
+            while history and history[0][0] < timestamp - 7200:
+                history.popleft()
+
+    def archive(self, end, interval, report_observer=None):
+        """Compare only observations available by the archive cutoff."""
+        if (not isfinite(end) or not isfinite(interval)
+                or not 0 < interval <= 3600):
+            raise ValueError("Unsupported indexed gust archive interval")
+        if self.last_archive is not None and end <= self.last_archive:
+            return None
+        self.last_archive = end
+        start = end - interval
+        samples = [(t, speed) for t, speed in self.samples
+                   if start < t <= end]
+        receiver = max((speed for _, speed in samples), default=None)
+        gap = maximum_window_gap(samples, end, interval)
+        complete = (
+            self.coverage_start is not None
+            and self.coverage_start <= start + 4
+            and len(samples) >= interval / 3 * 0.95
+            and gap <= 12
+        )
+        counts = dict(eligible=0, historical=0, ambiguous=0, invalid=0)
+        eligible = []
+        for timestamp, gust, index in self.reports:
+            if not start < timestamp <= end:
+                continue
+            if (type(index) is not int or not 0 <= index <= 9
+                    or not isfinite(gust) or not 0 <= gust < 255):
+                classification = "invalid"
+                lower = upper = None
+            else:
+                upper = timestamp - index * 60
+                lower = upper - 60
+                if upper <= start:
+                    classification = "historical"
+                elif lower < start or upper > end:
+                    classification = "ambiguous"
+                else:
+                    classification = "eligible"
+                    eligible.append(gust)
+            counts[classification] += 1
+            if report_observer is not None:
+                try:
+                    report_observer(dict(
+                        archive_end=end, interval_seconds=interval,
+                        timestamp_utc=timestamp, gust_mph=gust, index=index,
+                        occurrence_lower_utc=lower, occurrence_upper_utc=upper,
+                        classification=classification))
+                except Exception:
+                    logging.getLogger(__name__).exception(
+                        "Indexed gust report observer failed")
+        iss = max(eligible, default=None)
+        selected = receiver
+        if receiver is not None and iss is not None:
+            selected = max(receiver, iss)
+        return dict(
+            archive_end=end, interval_seconds=interval,
+            receiver_mph=receiver, eligible_iss_mph=iss,
+            indexed_mph=selected, samples=len(samples),
+            max_gap_seconds=gap, coverage_proxy=complete,
+            recovered=receiver is not None and selected > receiver,
+            **counts)

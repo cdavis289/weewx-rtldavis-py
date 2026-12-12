@@ -17,7 +17,7 @@ from user.rtldavis_gust_diagnostics import GustDiagnostics
 from user.rtldavis_diagnostic_storage import prune_captures
 from user.rtldavis_frame_diagnostics import FrameDiagnostics
 from user.rtldavis_wind_validation import (
-    WindCapture, WindHistory, select_hybrid_gust)
+    IndexedGustShadow, WindCapture, WindHistory, select_hybrid_gust)
 
 # Opt-in diagnostic archive observations. Speed values in LOOP packets
 # use METRICWX, durations use seconds, timestamps use Unix epoch seconds.
@@ -36,6 +36,12 @@ class DiagnosticController(StandardController):
 
     @staticmethod
     def configure_observers(self, stn_dict):
+        self._indexed_gust_shadow = (
+            IndexedGustShadow() if tobool(
+                stn_dict.get('wind_indexed_gust_shadow_enabled', False))
+            else None)
+        self._wind_type9_log_enabled = tobool(
+            stn_dict.get('wind_type9_log_enabled', False))
         self._frame_diagnostics = (FrameDiagnostics() if tobool(
             stn_dict.get('frame_diagnostics_enabled', False)) else None)
         self._wind_hybrid_shadow_enabled = tobool(
@@ -309,6 +315,20 @@ class DiagnosticController(StandardController):
     @staticmethod
     def observe_archive(self, event):
         """Add experimental report age and inspect archive gusts."""
+        shadow = getattr(self, '_indexed_gust_shadow', None)
+        if shadow is not None:
+            try:
+                result = shadow.archive(
+                    float(event.record['dateTime']),
+                    float(event.record['interval']) * 60,
+                    report_observer=(
+                        DiagnosticController._log_indexed_report
+                        if getattr(self, '_wind_type9_log_enabled', False)
+                        else None))
+                if result is not None:
+                    log.info("Wind indexed gust shadow %s", result)
+            except Exception:
+                log.exception("Indexed gust archive shadow failed")
         if self._wind_validation_archive_enabled:
             # Derive age from the actual archived report, not live history:
             # archive generation can occur after a newer LOOP packet arrives.
@@ -350,8 +370,46 @@ class DiagnosticController(StandardController):
                 log.exception('Gust diagnostics idle flush failed')
 
     @staticmethod
+    def _log_indexed_report(report):
+        """Emit exactly the classification used by the archive observer."""
+        log.info("Wind indexed gust report %s", report)
+
+    @staticmethod
     def observe_frame(self, frame, data, mph_to_mps, frame_time, reception_timestamp):
         """Observe decoded readings and return only optional archive additions."""
+        shadow = getattr(self, '_indexed_gust_shadow', None)
+        if shadow is not None and 'wind_speed' in data:
+            try:
+                gust = data.get('wind_gust')
+                shadow.observe(
+                    reception_timestamp, frame_time,
+                    speed=data['wind_speed'] / mph_to_mps,
+                    gust=gust / mph_to_mps if gust is not None else None,
+                    index=frame.payload[5] >> 4 if gust is not None else None)
+            except Exception:
+                log.exception("Indexed gust frame shadow failed")
+        if getattr(self, '_wind_type9_log_enabled', False):
+            try:
+                payload = frame.payload
+                # Observe only decoded wind-channel Type 9 frames, including
+                # the zero/zero sentinel deliberately suppressed by the decoder.
+                if (len(payload) == 8 and payload[0] >> 4 == 9
+                        and 'wind_speed' in data):
+                    log.info("Wind Type 9 report %s", dict(
+                        timestamp_utc=reception_timestamp,
+                        monotonic=frame_time,
+                        transmitter=int(frame.transmitter),
+                        payload=bytes(payload).hex(),
+                        gust_raw_mph=int(payload[3]),
+                        index=int(payload[5] >> 4),
+                        receiver_speed_mph=data['wind_speed'] / mph_to_mps,
+                        shadow_input_present=(
+                            shadow is not None and data.get('wind_gust') is not None),
+                        decoded_gust_mph=(
+                            data['wind_gust'] / mph_to_mps
+                            if data.get('wind_gust') is not None else None)))
+            except Exception:
+                log.exception("Wind Type 9 report logging failed")
         capture = getattr(self, '_wind_capture', None)
         if capture is not None and (
                 'wind_speed' in data or 'wind_gust' in data):
