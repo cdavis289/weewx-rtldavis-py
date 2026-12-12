@@ -41,6 +41,7 @@ def main():
         if mode == "research":
             config.update(wind_validation_enabled=True,
                           wind_hybrid_shadow_enabled=True,
+                          wind_indexed_gust_shadow_enabled=True,
                           frame_diagnostics_enabled=True)
         result = driver.RtldavisDriver(None, {"Rtldavis": config})
         rx = result._radio.receiver
@@ -156,6 +157,7 @@ def main():
             stn.stats["curr_cnt"][0] = 99
             clock[0] = 1700000300
             event = SimpleNamespace(record={"dateTime": int(clock[0]),
+                                            "interval": 5,
                                             "usUnits": driver.weewx.METRICWX})
             stn.new_archive_record(event)
             assert event.record["rxCheckPercent"] == 99.0
