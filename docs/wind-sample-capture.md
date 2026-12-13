@@ -34,3 +34,17 @@ are JSON, separate from the existing continuous JSONL wind capture.
 Each observed decoded frame has a sequence number. Sample disposition is returned
 by the indexed history observer itself, not inferred from its most recent entry.
 Nonfinite diagnostic values are represented by null plus a nonfinite flag.
+
+
+Schema version 2 adds a separate RF slot timeline, recorded on the receiver
+thread, with a bounded lock-protected history (four times the frame history
+record limit). Accepted frames, timing-rejected candidates, missed prediction
+deadlines and synchronization resets carry monotonic timestamps, zero-based
+transmitter IDs and expected visit times where available. The capture also
+identifies the configured wind transmitter. Accepted slot timestamps match
+decoded frame monotonic timestamps; missing slots use the predicted visit
+rather than the timeout timestamp when correlating with occurrence windows.
+Sequence numbers distinguish repeated records and deduplicate the trigger
+boundary. Eviction counters expose possible incomplete RF evidence. This
+observer does not change scheduling or acceptance. A synchronization reset
+or incomplete timeline must not be interpreted as proof of full RF coverage.

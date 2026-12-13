@@ -213,6 +213,7 @@ class Receiver:
                 self.diagnostic_counts[f'timing_shadow_over_{threshold}_ms'] = 0
         self._last_accepted_payload = {}
         self.receiver_diagnostics = None
+        self.slot_observer = None
         self._receiver_expected_visit = None
         self._last_frame = None
         self._sync_started = None
@@ -293,6 +294,17 @@ class Receiver:
             self._timeout(self._deadline)
         return frames
 
+    def _observe_slot(self, outcome, now, transmitter, expected=None, **fields):
+        """Optional passive observer; errors never change receiver decisions."""
+        observer = self.slot_observer
+        if observer is not None:
+            try:
+                observer(dict(outcome=outcome, monotonic=now,
+                              transmitter=transmitter,
+                              expected_visit_monotonic=expected, **fields))
+            except Exception:
+                log.exception("RF slot observer failed")
+
     def _accept(self, candidate, now, channel, frequency):
         """Apply one decoded frame to the schedule; return a Frame or None.
 
@@ -320,6 +332,7 @@ class Receiver:
                     frequency_error_hz=candidate.frequency_error)
             log.debug("ignoring second decode of a burst: %s", candidate.payload.hex())
             return None
+        expected = None
         # Compare with the next unconsumed slot for this transmitter.
         # Never fold an expired slot into an unvisited future RF hop.
         if not self._syncing and transmitter in self.index:
@@ -336,6 +349,11 @@ class Receiver:
                               else 'timing_late_suppressed')
                     self.diagnostic_counts[reason] += 1
                     self._timing_pending[transmitter] = expected
+                    if self.slot_observer is not None:
+                        self._observe_slot('timing_rejected', now, transmitter,
+                                           expected, reason=reason,
+                                           rf_channel=channel,
+                                           timing_error_ms=delta * 1000)
                     if self.receiver_diagnostics is not None:
                         fields = dict(
                             reason=reason, transmitter=transmitter + 1,
@@ -391,6 +409,11 @@ class Receiver:
         i = self.index[transmitter]
         self.counts[i] += 1
         self.diagnostic_counts["accepted"] += 1
+        if self.slot_observer is not None:
+            self._observe_slot("accepted", now, transmitter, expected,
+                               rf_channel=channel,
+                               timing_error_ms=(None if expected is None else
+                                                (now - expected) * 1000))
         if self.receiver_diagnostics is not None:
             self.receiver_diagnostics.observe(
                 "candidate_accepted", timestamp=now,
@@ -538,6 +561,9 @@ class Receiver:
         """Listen on the first channel of the sequence until each transmitter sends."""
         for transmitter in tuple(self._timing_pending):
             self._resolve_timing(transmitter, 'unresolved', now)
+        if self.slot_observer is not None:
+            self._observe_slot('synchronization_reset', now, None,
+                               reason=self._sync_reason)
         self._syncing = True
         self._sync_started = now
         self._heard = False
@@ -633,6 +659,11 @@ class Receiver:
             return
         i = self._next
         transmitter = self.transmitters[i]
+        if self.slot_observer is not None:
+            self._observe_slot('missed', now, transmitter,
+                               self._deadline - RECEIVE_WINDOW,
+                               rf_channel=self.channel,
+                               timing_rejection_pending=(transmitter in self._timing_pending))
         self._resolve_timing(transmitter, 'missed', now)
         self._last_visit[i] += transmitter_period(transmitter)
         self._last_hop[i] = (self._last_hop[i] + 1) % len(self.pattern)

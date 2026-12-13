@@ -106,6 +106,10 @@ class DiagnosticController(StandardController):
 
     @staticmethod
     def configure_receiver(self, stn_dict, receiver):
+        sample_capture = getattr(self, '_wind_sample_capture', None)
+        if sample_capture is not None:
+            receiver.slot_observer = sample_capture.observe_slot
+            sample_capture.wind_transmitter = self.channels['wind_channel'] - 1
         self._receiver_diagnostics = None
         self._receiver_path = None
         self._receiver_max_files = 100

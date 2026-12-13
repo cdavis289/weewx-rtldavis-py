@@ -6,7 +6,7 @@ import logging
 from math import floor, isclose, isfinite
 from pathlib import Path
 from queue import Empty, Full, Queue
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from time import monotonic
 from uuid import uuid4
 
@@ -31,6 +31,13 @@ class WindSampleCapture:
                 and 1 <= self.max_pending <= 16):
             raise ValueError("Invalid wind sample capture limits")
         self.history = deque(maxlen=self.max_records)
+        # RF producer and archive consumer run on different threads.
+        # Only immutable copies of bounded slot records cross this lock.
+        self.slot_lock = Lock()
+        self.slot_history = deque(maxlen=self.max_records * 4)
+        self.slot_sequence = 0
+        self.slot_evictions = 0
+        self.wind_transmitter = None
         self.pending = []
         self.queue = Queue(maxsize=self.max_pending)
         self.stop = Event()
@@ -50,7 +57,35 @@ class WindSampleCapture:
                              name="rtldavis-wind-sample-capture")
         self.thread.start()
 
+    def observe_slot(self, record):
+        """Record receiver decisions without touching archive-owned state."""
+        if self.closed:
+            return
+        stamp = record["monotonic"]
+        if not isfinite(stamp):
+            return
+        with self.slot_lock:
+            self.slot_sequence += 1
+            if len(self.slot_history) == self.slot_history.maxlen:
+                self.slot_evictions += 1
+            self.slot_history.append(dict(record, sequence=self.slot_sequence))
+
+    def _slot_snapshot(self, lower, upper):
+        with self.slot_lock:
+            rows = [row for row in self.slot_history
+                    if lower <= row["monotonic"] <= upper]
+            return rows, self.slot_evictions
+
     def _submit(self, capture, reason):
+        post, evictions = self._slot_snapshot(
+            capture["trigger_monotonic"],
+            capture["trigger_monotonic"] + self.post_seconds)
+        # Trigger-boundary events may appear in both snapshots. Deduplicate
+        # by receiver event sequence, not by timestamps or payloads.
+        merged = {row["sequence"]: row for row in capture.pop("rf_slots_pre")}
+        merged.update((row["sequence"], row) for row in post)
+        capture["rf_slots"] = sorted(merged.values(), key=lambda row: row["sequence"])
+        capture["rf_slot_evictions_at_completion"] = evictions
         capture["completion_reason"] = reason
         try:
             self.queue.put_nowait(capture)
@@ -124,7 +159,10 @@ class WindSampleCapture:
             return False
         history = [row for row in self.history
                    if now - self.history_seconds <= row["monotonic"] <= now]
-        capture = dict(schema_version=1, trigger=dict(result), reports=list(reports),
+        slots, slot_evictions = self._slot_snapshot(now - self.history_seconds, now)
+        capture = dict(schema_version=2, trigger=dict(result), reports=list(reports),
+                       wind_transmitter=self.wind_transmitter,
+                       rf_slots_pre=slots, rf_slot_evictions_at_trigger=slot_evictions,
                        trigger_monotonic=now,
                        history_seconds=self.history_seconds,
                        post_seconds=self.post_seconds, pre=history, post=[],
