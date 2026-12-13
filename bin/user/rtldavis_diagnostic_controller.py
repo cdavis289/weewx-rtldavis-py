@@ -14,6 +14,7 @@ from user.rtldavis_driver_support import (
     StandardController, WIND_VALIDATION_ARCHIVE_GROUPS, _receiver_diagnostic_option)
 
 from user.rtldavis_gust_diagnostics import GustDiagnostics
+from user.rtldavis_wind_sample_capture import WindSampleCapture
 from user.rtldavis_diagnostic_storage import prune_captures
 from user.rtldavis_frame_diagnostics import FrameDiagnostics
 from user.rtldavis_wind_validation import (
@@ -40,6 +41,17 @@ class DiagnosticController(StandardController):
             IndexedGustShadow() if tobool(
                 stn_dict.get('wind_indexed_gust_shadow_enabled', False))
             else None)
+        self._wind_sample_capture = None
+        if tobool(stn_dict.get('wind_sample_capture_enabled', False)):
+            if self._indexed_gust_shadow is None:
+                raise ValueError("Wind sample capture requires indexed gust shadow")
+            self._wind_sample_capture = WindSampleCapture(
+                stn_dict.get('wind_sample_capture_path', '/data/wind-sample-captures'),
+                history_seconds=stn_dict.get('wind_sample_history_seconds', 900),
+                max_records=stn_dict.get('wind_sample_history_max_records', 1024),
+                post_seconds=stn_dict.get('wind_sample_capture_post_seconds', 300),
+                max_bytes=stn_dict.get('wind_sample_capture_max_bytes', 25 * 1024 * 1024),
+                max_pending=stn_dict.get('wind_sample_capture_max_pending', 4))
         self._wind_type9_log_enabled = tobool(
             stn_dict.get('wind_type9_log_enabled', False))
         self._frame_diagnostics = (FrameDiagnostics() if tobool(
@@ -94,6 +106,10 @@ class DiagnosticController(StandardController):
 
     @staticmethod
     def configure_receiver(self, stn_dict, receiver):
+        sample_capture = getattr(self, '_wind_sample_capture', None)
+        if sample_capture is not None:
+            receiver.slot_observer = sample_capture.observe_slot
+            sample_capture.wind_transmitter = self.channels['wind_channel'] - 1
         self._receiver_diagnostics = None
         self._receiver_path = None
         self._receiver_max_files = 100
@@ -146,11 +162,19 @@ class DiagnosticController(StandardController):
 
     @staticmethod
     def start(self):
+        if getattr(self, '_wind_sample_capture', None) is not None:
+            self._wind_sample_capture.start()
         if self._wind_capture is not None:
             self._wind_capture.start()
 
     @staticmethod
     def shutdown(self):
+        try:
+            capture = getattr(self, '_wind_sample_capture', None)
+            if capture is not None and not capture.close():
+                log.warning('Wind sample capture shutdown timed out')
+        except Exception:
+            log.exception('Wind sample capture shutdown failed')
         try:
             capture = getattr(self, '_wind_capture', None)
             if capture is not None and not capture.close():
@@ -230,6 +254,9 @@ class DiagnosticController(StandardController):
                 "write_failures": gust.write_failures,
                 "duplicate_receiver_triggers": gust.duplicate_receiver_triggers,
             }))
+        sample_capture = getattr(self, '_wind_sample_capture', None)
+        if sample_capture is not None:
+            sources.append(('wind_sample_storage', dict(sample_capture.counts)))
         return sources
 
     @staticmethod
@@ -318,15 +345,26 @@ class DiagnosticController(StandardController):
         shadow = getattr(self, '_indexed_gust_shadow', None)
         if shadow is not None:
             try:
+                sample_capture = getattr(self, '_wind_sample_capture', None)
+                reports = []
+
+                def observe_report(report):
+                    if sample_capture is not None:
+                        reports.append(report)
+                    if getattr(self, '_wind_type9_log_enabled', False):
+                        DiagnosticController._log_indexed_report(report)
+
                 result = shadow.archive(
                     float(event.record['dateTime']),
                     float(event.record['interval']) * 60,
                     report_observer=(
-                        DiagnosticController._log_indexed_report
-                        if getattr(self, '_wind_type9_log_enabled', False)
+                        observe_report
+                        if sample_capture is not None or getattr(self, '_wind_type9_log_enabled', False)
                         else None))
                 if result is not None:
                     log.info("Wind indexed gust shadow %s", result)
+                    if sample_capture is not None:
+                        sample_capture.trigger(result, reports)
             except Exception:
                 log.exception("Indexed gust archive shadow failed")
         if self._wind_validation_archive_enabled:
@@ -363,6 +401,12 @@ class DiagnosticController(StandardController):
 
     @staticmethod
     def idle(self):
+        capture = getattr(self, '_wind_sample_capture', None)
+        if capture is not None:
+            try:
+                capture.tick()
+            except Exception:
+                log.exception('Wind sample capture idle failed')
         if self._gust_diagnostics is not None:
             try:
                 self._gust_diagnostics.tick()
@@ -378,16 +422,33 @@ class DiagnosticController(StandardController):
     def observe_frame(self, frame, data, mph_to_mps, frame_time, reception_timestamp):
         """Observe decoded readings and return only optional archive additions."""
         shadow = getattr(self, '_indexed_gust_shadow', None)
+        sample_disposition = 'no_wind_speed'
         if shadow is not None and 'wind_speed' in data:
             try:
                 gust = data.get('wind_gust')
-                shadow.observe(
+                sample_disposition = shadow.observe(
                     reception_timestamp, frame_time,
                     speed=data['wind_speed'] / mph_to_mps,
                     gust=gust / mph_to_mps if gust is not None else None,
                     index=frame.payload[5] >> 4 if gust is not None else None)
             except Exception:
+                sample_disposition = "shadow_error"
                 log.exception("Indexed gust frame shadow failed")
+        sample_capture = getattr(self, "_wind_sample_capture", None)
+        if sample_capture is not None:
+            try:
+                speed = data.get("wind_speed")
+                gust = data.get("wind_gust")
+                sample_capture.observe(dict(
+                    timestamp_utc=reception_timestamp, monotonic=frame_time,
+                    transmitter=int(frame.transmitter), payload=bytes(frame.payload).hex(),
+                    wind_speed_mph=speed / mph_to_mps if speed is not None else None,
+                    sample_disposition=sample_disposition,
+                    iss_gust_mph=gust / mph_to_mps if gust is not None else None,
+                    index=frame.payload[5] >> 4 if gust is not None else None,
+                    frequency_offset_hz=float(frame.frequency_offset)))
+            except Exception:
+                log.exception("Wind sample observation failed")
         if getattr(self, '_wind_type9_log_enabled', False):
             try:
                 payload = frame.payload

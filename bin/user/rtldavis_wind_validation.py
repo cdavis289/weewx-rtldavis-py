@@ -555,9 +555,9 @@ class IndexedGustShadow:
 
     def observe(self, timestamp, monotonic_timestamp, speed=None,
                 gust=None, index=None):
-        """Store a decoded arrival and reset history on clock steps."""
+        """Store a decoded arrival and return its exact sample disposition."""
         if not isfinite(timestamp) or not isfinite(monotonic_timestamp):
-            return
+            return "invalid_timestamp"
         if self.last_timestamp is not None and (
                 timestamp < self.last_timestamp
                 or monotonic_timestamp < self.last_monotonic
@@ -570,13 +570,16 @@ class IndexedGustShadow:
         self.last_monotonic = monotonic_timestamp
         if self.coverage_start is None:
             self.coverage_start = timestamp
+        disposition = "no_wind_speed" if speed is None else "invalid_wind_speed"
         if speed is not None and isfinite(speed) and speed >= 0:
             self.samples.append((timestamp, speed))
+            disposition = "accepted"
         if gust is not None:
             self.reports.append((timestamp, gust, index))
         for history in (self.samples, self.reports):
             while history and history[0][0] < timestamp - 7200:
                 history.popleft()
+        return disposition
 
     def archive(self, end, interval, report_observer=None):
         """Compare only observations available by the archive cutoff."""

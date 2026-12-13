@@ -13,6 +13,7 @@ DIAGNOSTIC_MODULES = STANDARD_MODULES | {
     "rtldavis_gust_diagnostics.py", "rtldavis_frame_diagnostics.py",
     "rtldavis_receiver_diagnostics.py", "rtldavis_diagnostic_storage.py",
     "rtldavis_diagnostic_controller.py", "rtldavis_wind_validation.py",
+    "rtldavis_wind_sample_capture.py",
 }
 VARIANTS = ("legacy", "standard", "diagnostics")
 
