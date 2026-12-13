@@ -422,15 +422,11 @@ class DiagnosticController(StandardController):
         if shadow is not None and 'wind_speed' in data:
             try:
                 gust = data.get('wind_gust')
-                shadow.observe(
+                sample_disposition = shadow.observe(
                     reception_timestamp, frame_time,
                     speed=data['wind_speed'] / mph_to_mps,
                     gust=gust / mph_to_mps if gust is not None else None,
                     index=frame.payload[5] >> 4 if gust is not None else None)
-                speed = data['wind_speed'] / mph_to_mps
-                sample_disposition = (
-                    'accepted' if shadow.samples and shadow.samples[-1] == (reception_timestamp, speed)
-                    else 'not_retained')
             except Exception:
                 sample_disposition = "shadow_error"
                 log.exception("Indexed gust frame shadow failed")

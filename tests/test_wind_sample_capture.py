@@ -2,6 +2,7 @@
 import json
 
 from user.rtldavis_wind_sample_capture import WindSampleCapture
+from user.rtldavis_wind_validation import IndexedGustShadow
 
 
 def result(receiver=1.25, iss=2.0):
@@ -30,7 +31,7 @@ def test_trigger_and_post_capture(tmp_path):
     saved = json.loads(files[0].read_text())
     assert saved["pre_full_span"]
     assert len(saved["pre"]) == 301
-    assert saved["post"] == [record(1003)]
+    assert saved["post"] == [dict(record(1003), sequence=302)]
     assert saved["completion_reason"] == "post_window_complete"
     assert capture.counts["written"] == 1
 
@@ -60,3 +61,49 @@ def test_storage_limit_preserves_evidence(tmp_path):
     assert capture.close()
     assert existing.read_bytes() == b"x" * 4096
     assert capture.counts["storage_refusals"] == 1
+
+
+def test_shadow_returns_exact_disposition():
+    shadow = IndexedGustShadow()
+    assert shadow.observe(100, 100, speed=1.25) == "accepted"
+    assert shadow.observe(103, 103, speed=float("nan")) == "invalid_wind_speed"
+    assert shadow.observe(106, 106, speed=-1) == "invalid_wind_speed"
+    assert shadow.observe(109, 109) == "no_wind_speed"
+    assert shadow.observe(float("nan"), 112, speed=2) == "invalid_timestamp"
+    assert list(shadow.samples) == [(100, 1.25)]
+
+
+def test_shutdown_and_nonfinite_evidence(tmp_path):
+    capture = WindSampleCapture(tmp_path)
+    capture.start()
+    row = record(1000)
+    row["wind_speed_mph"] = float("nan")
+    row["sample_disposition"] = "invalid_wind_speed"
+    capture.observe(row)
+    assert capture.trigger(result(), [], now=1000)
+    assert capture.close()
+    assert capture.close()
+    capture.observe(record(1003))
+    assert not capture.trigger(result(), [], now=1003)
+    saved = json.loads(next(tmp_path.glob("wind-sample-*.json")).read_text())
+    assert saved["completion_reason"] == "shutdown"
+    assert saved["pre"][0]["wind_speed_mph"] is None
+    assert saved["pre"][0]["wind_speed_mph_nonfinite"]
+    assert saved["pre"][0]["sample_disposition"] == "invalid_wind_speed"
+    assert saved["post"] == []
+    assert capture.counts["written"] == 1
+
+
+def test_overlapping_captures_independent(tmp_path):
+    capture = WindSampleCapture(tmp_path, post_seconds=5)
+    capture.observe(record(100))
+    assert capture.trigger(result(), [], now=100)
+    capture.observe(record(103))
+    assert capture.trigger(result(), [], now=103)
+    capture.observe(record(106))
+    capture.tick(108)
+    first = capture.queue.get_nowait()
+    second = capture.queue.get_nowait()
+    assert [r["sequence"] for r in first["post"]] == [2]
+    assert [r["sequence"] for r in second["pre"]] == [1, 2]
+    assert [r["sequence"] for r in second["post"]] == [3]

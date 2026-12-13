@@ -30,3 +30,7 @@ asynchronous writer retains prior files and refuses new files when its
 dedicated directory budget is exhausted. Counters are logged with diagnostic
 summaries. Short or truncated histories are explicitly marked. Capture files
 are JSON, separate from the existing continuous JSONL wind capture.
+
+Each observed decoded frame has a sequence number. Sample disposition is returned
+by the indexed history observer itself, not inferred from its most recent entry.
+Nonfinite diagnostic values are represented by null plus a nonfinite flag.

@@ -38,10 +38,14 @@ class WindSampleCapture:
         self.last = None
         self.history_start = None
         self.history_evictions = 0
+        self.sequence = 0
+        self.closed = False
         self.counts = dict(triggers=0, written=0, dropped_captures=0,
                            write_failures=0, storage_refusals=0, clock_resets=0)
 
     def start(self):
+        if self.thread is not None or self.closed:
+            raise RuntimeError("Wind sample capture already started or closed")
         self.thread = Thread(target=self._writer, daemon=True,
                              name="rtldavis-wind-sample-capture")
         self.thread.start()
@@ -66,10 +70,11 @@ class WindSampleCapture:
 
     def observe(self, record):
         """Observe every decoded frame, even if it has no wind sample."""
+        if self.closed:
+            return
         stamp, mono = record["timestamp_utc"], record["monotonic"]
         if not isfinite(stamp) or not isfinite(mono):
             return
-        self.tick(mono)
         if self.last is not None:
             old_stamp, old_mono = self.last
             if (stamp < old_stamp or mono < old_mono
@@ -80,6 +85,7 @@ class WindSampleCapture:
                 self.history.clear()
                 self.history_start = None
                 self.counts["clock_resets"] += 1
+        self.tick(mono)
         self.last = stamp, mono
         if self.history_start is None:
             self.history_start = mono
@@ -87,6 +93,13 @@ class WindSampleCapture:
             self.history.popleft()
         if len(self.history) == self.max_records:
             self.history_evictions += 1
+        self.sequence += 1
+        record = dict(record, sequence=self.sequence)
+        for key in ("wind_speed_mph", "iss_gust_mph", "frequency_offset_hz"):
+            value = record.get(key)
+            if value is not None and not isfinite(value):
+                record[key] = None
+                record[key + "_nonfinite"] = True
         self.history.append(record)
         for _, capture in self.pending:
             if len(capture["post"]) < self.max_records:
@@ -96,6 +109,8 @@ class WindSampleCapture:
 
     def trigger(self, result, reports, now=None):
         """Capture only qualified uplifts incompatible with half-up rounding."""
+        if self.closed:
+            return False
         receiver, iss = result["receiver_mph"], result["eligible_iss_mph"]
         if (not result["coverage_proxy"] or not result["recovered"]
                 or receiver is None or iss is None
@@ -110,6 +125,7 @@ class WindSampleCapture:
         history = [row for row in self.history
                    if now - self.history_seconds <= row["monotonic"] <= now]
         capture = dict(schema_version=1, trigger=dict(result), reports=list(reports),
+                       trigger_monotonic=now,
                        history_seconds=self.history_seconds,
                        post_seconds=self.post_seconds, pre=history, post=[],
                        pre_full_span=bool(history and self.history_start is not None
@@ -151,6 +167,7 @@ class WindSampleCapture:
                 log.exception("Wind sample capture persistence failed")
 
     def close(self, timeout=5):
+        self.closed = True
         for _, capture in self.pending:
             self._submit(capture, "shutdown")
         self.pending.clear()
